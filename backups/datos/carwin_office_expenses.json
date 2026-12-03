@@ -1,0 +1,21 @@
+[
+{"id":"cc2550bc-87f4-4ea7-9330-3501e898ef13","description":"Prueba Octubre","amount":1000000,"expense_date":"2026-10-14","created_at":"2026-11-12T15:22:45.134296+00:00"},
+{"id":"fdf977a9-63a5-4b75-ae36-de447f6ad659","description":"prueba 2","amount":1800000,"expense_date":"2026-10-29","created_at":"2026-11-12T17:01:59.829255+00:00"},
+{"id":"94e63a2f-194a-4f3e-8414-53285e482bce","description":"Estacionamiento Mes","amount":642000,"expense_date":"2026-11-02","created_at":"2026-11-02T16:07:56.314519+00:00"},
+{"id":"da887426-fb4d-41ff-8749-fd61b87463d3","description":"ChileAutos","amount":71043,"expense_date":"2026-11-02","created_at":"2026-11-04T17:33:02.289904+00:00"},
+{"id":"d7814157-5091-40bc-9ad2-2db8632f84a0","description":"Entel","amount":7145,"expense_date":"2026-11-02","created_at":"2026-11-04T17:33:16.875076+00:00"},
+{"id":"39698be4-09b4-4fc5-b2d7-fb18dca7ee7c","description":"Sueldos","amount":2400000,"expense_date":"2026-11-02","created_at":"2026-11-03T19:09:12.19531+00:00"},
+{"id":"bd2490bd-5390-4210-820f-1eecd894bad0","description":"ChileAutos","amount":83300,"expense_date":"2026-11-02","created_at":"2026-11-10T17:09:02.302588+00:00"},
+{"id":"b9750a43-9973-4337-a6e9-4722f8fa6d77","description":"ChileAutos","amount":142800,"expense_date":"2026-11-02","created_at":"2026-11-10T17:09:31.11096+00:00"},
+{"id":"f4617905-8017-47f5-a8b8-4d9d1ca47cac","description":"Gastos Comunes","amount":25561,"expense_date":"2026-11-02","created_at":"2026-11-10T17:10:02.237118+00:00"},
+{"id":"4dd290f6-d560-4c14-a120-63f9f6d8da92","description":"HQS Consultores","amount":164757,"expense_date":"2026-11-02","created_at":"2026-11-11T14:38:43.624374+00:00"},
+{"id":"c87e424e-2f22-4fa7-afd1-ad2a9f9aa362","description":"Genio SpA","amount":343770,"expense_date":"2026-11-05","created_at":"2026-11-06T21:06:23.05015+00:00"},
+{"id":"0aabe052-fa8c-4faf-9231-8394a582a51b","description":"HQS Consultores","amount":102827,"expense_date":"2026-11-05","created_at":"2026-11-06T21:05:53.487014+00:00"},
+{"id":"9ce32544-56d0-4592-8915-25a560f9d160","description":"Arriendo Oficinas","amount":658158,"expense_date":"2026-11-05","created_at":"2026-11-06T21:10:03.6796+00:00"},
+{"id":"dda59472-1a69-402e-b12a-40442a072c3a","description":"GTD","amount":64475,"expense_date":"2026-11-27","created_at":"2026-11-27T21:30:44.356467+00:00"},
+{"id":"33baaeea-53b2-44a6-9c11-b291409cf728","description":"Gastos Comunes","amount":7095,"expense_date":"2026-11-27","created_at":"2026-11-27T21:30:58.082029+00:00"},
+{"id":"56dd2ca4-6234-4232-b375-1e3222fc01b2","description":"Chileautos","amount":66878,"expense_date":"2026-11-27","created_at":"2026-11-27T21:31:15.148429+00:00"},
+{"id":"db80e7fc-1cc5-483b-b316-e6d49b5a30a6","description":"Página Web Wanda","amount":50000,"expense_date":"2026-11-27","created_at":"2026-11-27T21:31:45.73024+00:00"},
+{"id":"15b3b5fd-cd3a-47a4-b36e-696bc6caf193","description":"Autofact","amount":17980,"expense_date":"2026-11-27","created_at":"2026-11-27T21:32:01.948096+00:00"},
+{"id":"55ba4f6e-adc1-4fe4-92d0-9175baaa0a33","description":"HQS Consultores ","amount":165484,"expense_date":"2026-11-30","created_at":"2026-11-30T20:35:36.086925+00:00"}
+]

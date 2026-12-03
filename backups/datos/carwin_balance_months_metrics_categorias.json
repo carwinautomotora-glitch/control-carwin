@@ -1,0 +1,39 @@
+{
+"carwin_balance_months": [
+{"id":"a74be87e-3241-4f99-9a27-899dab019f9e","month_start":"2026-07-01","month_label":"Julio 2026","is_closed":false,"created_at":"2026-11-12T13:39:06.326546+00:00"},
+{"id":"cbfda02b-1202-4fba-ab2a-6dcb6102f389","month_start":"2026-08-01","month_label":"Agosto 2026","is_closed":false,"created_at":"2026-11-12T13:39:06.326546+00:00"},
+{"id":"1643f560-56d9-419c-88de-56a72c947dba","month_start":"2026-09-01","month_label":"Septiembre 2026","is_closed":false,"created_at":"2026-11-12T13:39:06.326546+00:00"},
+{"id":"ae1b4917-8776-4fa2-b798-6e6a51b17240","month_start":"2026-10-01","month_label":"octubre de 2026","is_closed":false,"created_at":"2026-11-12T13:49:27.249306+00:00"},
+{"id":"d447c04e-bdd7-4b62-9538-8767f031ad97","month_start":"2026-11-01","month_label":"noviembre de 2026","is_closed":false,"created_at":"2026-11-19T23:48:09.821046+00:00"}
+],
+"carwin_balance_metrics": [
+{"id":"a911ce52-edbc-4463-a97e-af883e0fee26","month_start":"2026-09-01","metric_key":"stock_value","amount":65825000},
+{"id":"4c3d1889-a0b8-485f-8e55-126c69cd7313","month_start":"2026-09-01","metric_key":"partner_debt","amount":81804745},
+{"id":"27e9c38a-c5c0-4cba-b7c0-8a810df0fdc0","month_start":"2026-09-01","metric_key":"total_expense","amount":18778515},
+{"id":"3c9d8c1f-2908-497d-aba2-fee316241f29","month_start":"2026-09-01","metric_key":"total_income","amount":2521}
+],
+"carwin_balance_category_amounts": [
+{"id":"87b5cd59-6076-4b28-a1ea-d31f7669e986","month_start":"2026-07-01","category":"activo_fijo","amount":1836000},
+{"id":"96022d49-253f-44e5-a198-3fd247f42d59","month_start":"2026-07-01","category":"arriendos","amount":195790},
+{"id":"0a2c8cb4-6580-4d61-b298-834aafbbd033","month_start":"2026-07-01","category":"garantias","amount":918432},
+{"id":"12d7b013-0667-4902-b97e-90650224e59b","month_start":"2026-07-01","category":"tramites","amount":122092},
+{"id":"a9fef04c-2888-49ca-8af9-434b4733b11c","month_start":"2026-08-01","category":"capital","amount":-8550000},
+{"id":"98ef8a0b-e75c-4aa2-8990-fbedeb2e61fd","month_start":"2026-08-01","category":"activo_fijo","amount":6082724},
+{"id":"5421e110-03f8-42e8-b692-f39ef2dc7794","month_start":"2026-08-01","category":"honorarios","amount":2464500},
+{"id":"4f976b0b-d347-4915-a9fb-f9678cf904b1","month_start":"2026-08-01","category":"comisiones","amount":2800000},
+{"id":"02fd6671-dbdc-4395-bd00-38e3aa4612dd","month_start":"2026-08-01","category":"vehiculos","amount":46225000},
+{"id":"7da4f0a7-f3d9-4757-826b-ba0183913405","month_start":"2026-08-01","category":"tramites","amount":208548},
+{"id":"18e42ac7-8348-456e-8192-a557d63020aa","month_start":"2026-08-01","category":"proveedores","amount":237802},
+{"id":"682712","month_start":"2026-08-01","category":"arriendos","amount":682712,"id_real":"99c1588a-f16d-46a9-8454-478093bdeaa7","_id":"99c1588a-f16d-46a9-8454-478093bdeaa7","id_correcto":"99c1588a-f16d-46a9-8454-478093bdeaa7","id_original":"99c1588a-f16d-46a9-8454-478093bdeaa7","uuid":"99c1588a-f16d-46a9-8454-478093bdeaa7","nota_id":"99c1588a-f16d-46a9-8454-478093bdeaa7","id_final":"99c1588a-f16d-46a9-8454-478093bdeaa7","idd":"99c1588a-f16d-46a9-8454-478093bdeaa7"},
+{"id":"340aba93-cd62-45bc-971f-44d757745ba2","month_start":"2026-09-01","category":"fondos_rendir","amount":5323355},
+{"id":"9685f2e6-a9a0-45de-b2c8-ea89814b6cf9","month_start":"2026-09-01","category":"depositos","amount":300000},
+{"id":"497c2ed3-25e4-4d0a-8a26-2668d6483c2b","month_start":"2026-09-01","category":"traspasos","amount":3290000},
+{"id":"c5b3e78a-77a8-496f-ae3a-5d0a61ae0d40","month_start":"2026-09-01","category":"honorarios","amount":0},
+{"id":"10f01620-1ad8-41b5-bda5-91d4978d6d36","month_start":"2026-09-01","category":"arriendos","amount":0},
+{"id":"bbb5d329-e466-42bc-9ce5-ff7dc5cece34","month_start":"2026-09-01","category":"garantias","amount":0},
+{"id":"ee650344-4485-4696-9316-a30ff750dcbb","month_start":"2026-09-01","category":"vehiculos","amount":19600000},
+{"id":"142d6241-967b-4676-ac15-102bc215f962","month_start":"2026-09-01","category":"activo_fijo","amount":0},
+{"id":"5cdb3919-1f82-4e48-ac66-6c6bde51d298","month_start":"2026-10-01","category":"honorarios","amount":0},
+{"id":"344661a4-5b29-4c25-897f-a926083a9a0b","month_start":"2026-10-01","category":"vehiculos","amount":0}
+]
+}
