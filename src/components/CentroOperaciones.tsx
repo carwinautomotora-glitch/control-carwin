@@ -44,7 +44,7 @@ export default function CentroOperaciones({ onNavigate }: Props) {
           <button
             key={id}
             type="button"
-            onClick={() => onNavigate(id)}
+            onClick={() => {   if (id === 'peritaje') {     window.open('https://carwin-peritaje-express.ai.studio', '_blank', 'noopener,noreferrer');   } else if (id === 'web') {     window.open('https://carwin.cl', '_blank', 'noopener,noreferrer');   } else {     onNavigate(id);   } }}
             style={{
               background: '#141E2E',
               border: `1px solid ${color}`,
