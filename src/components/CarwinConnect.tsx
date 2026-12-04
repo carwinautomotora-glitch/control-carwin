@@ -264,19 +264,27 @@ export default function CarwinConnect({ vehicles, sales, onRefresh }: Props) {
     for (const r of targets) {
       const target = vehicles.find((v) => v.id === r.vehicleId);
       const web = webVehicles?.find((w) => normalizePlate(w.patente) === r.plate);
-      const okRow = target && web && target.status === 'active' && normalizePlate(target.plate) === r.plate
-        && Number.isFinite(web.precio) && web.precio > 0 && target.sale_price !== web.precio;
-      if (!okRow) { failed += 1; detail.push(`${r.plate}: validación falló antes de actualizar.`); continue; }
+      const webPrice = Number(web?.precio);
+      const currentPrice = Number(target?.sale_price);
+      const okRow = !!target && !!web && target.status === 'active' && normalizePlate(target.plate) === r.plate
+        && Number.isFinite(webPrice) && webPrice > 0 && Number.isFinite(currentPrice) && currentPrice !== webPrice;
+      if (!okRow) { failed += 1; detail.push(`${r.plate}: validación previa falló (precio WEB ${web && webPrice > 0 ? 'válido' : 'no válido'}, CONTROL ${money(currentPrice)}). No se actualizó nada.`); continue; }
       const result = await supabase.from('carwin_vehicles')
-        .update({ sale_price: web.precio })
+        .update({ sale_price: webPrice })
         .eq('id', target.id)
         .eq('status', 'active')
-        .select('id')
-        .maybeSingle();
-      if (result.error || !result.data) { failed += 1; detail.push(`${r.plate}: ${result.error?.message ?? 'sin cambios en CONTROL.'}`); }
-      else { updated += 1; detail.push(`${r.plate}: ${money(r.controlPrice ?? 0)} → ${money(web.precio)}`); }
+        .select('id, sale_price');
+      if (result.error) { failed += 1; detail.push(`${r.plate}: error de Supabase: ${result.error.message}`); continue; }
+      const affected = Array.isArray(result.data) ? result.data.length : 0;
+      if (affected === 0) { failed += 1; detail.push(`${r.plate}: la actualización afectó 0 registros (permisos o estado cambió). No se guardó el precio.`); continue; }
+      const verify = await supabase.from('carwin_vehicles').select('sale_price').eq('id', target.id).maybeSingle();
+      const saved = Number(verify.data?.sale_price);
+      if (verify.error || saved !== webPrice) { failed += 1; detail.push(`${r.plate}: se intentó actualizar pero la verificación posterior muestra ${Number.isFinite(saved) ? money(saved) : 'valor no válido'}.`); continue; }
+      updated += 1;
+      detail.push(`${r.plate}: ${money(currentPrice)} → ${money(webPrice)} (verificado en CONTROL).`);
     }
     setSyncResult({ updated, failed, detail });
+    if (failed && !updated) setError(`La sincronización no guardó ningún precio. ${detail[0] ?? ''}`);
     setSyncing(false);
     setShowSimulation(false);
     setSelected(new Set());
