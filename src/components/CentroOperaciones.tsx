@@ -9,7 +9,7 @@ type Props = {
 };
 
 const modules = [
-  { name: 'Stock', icon: CarFront, color: '#0055FF', id: 'stock' },
+  { name: 'Stock', icon: CarFront, color: '#0055FF', id: 'inventory' },
   { name: 'Ventas', icon: Handshake, color: '#00C853', id: 'sales' },
   { name: 'Finanzas', icon: Wallet, color: '#00C853', id: 'finance' },
   { name: 'Tasador VIP', icon: Calculator, color: '#A855F7', id: 'tasador' },
