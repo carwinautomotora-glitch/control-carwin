@@ -1,3 +1,4 @@
+import CentroOperaciones from './components/CentroOperaciones';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
