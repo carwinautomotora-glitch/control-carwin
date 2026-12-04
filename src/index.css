@@ -407,6 +407,7 @@ button { cursor: pointer; }
 @keyframes slide-up { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes pulse { 50% { transform: scale(1.07); box-shadow: 0 0 28px rgba(8,124,232,.35); } }
 @keyframes spin { to { transform: rotate(360deg); } }
+.cw-spin { animation: spin 0.9s linear infinite; }
 
 @media (max-width: 680px) {
   .topbar { padding: 14px 18px; height: 92px; }

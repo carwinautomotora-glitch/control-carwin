@@ -1,4 +1,5 @@
 import CentroOperaciones from './components/CentroOperaciones';
+import CarwinConnect from './components/CarwinConnect';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
@@ -61,7 +62,7 @@ type MaintenanceType = 'brand' | 'private' | 'none';
 type ExpenseType = 'wash' | 'extra';
 type ExpenseAllocation = 'carwin' | 'customer' | 'shared';
 type PaymentMethod = 'cash' | 'bank_draft' | 'bank_transfer' | 'card' | 'trade_in';
-type View = 'dashboard' | 'inventory' | 'expenses' | 'calculators' | 'simulador' | 'reports' | 'sales' | 'finance';
+type View = 'dashboard' | 'inventory' | 'expenses' | 'calculators' | 'simulador' | 'reports' | 'sales' | 'finance' | 'connect';
 
 interface Vehicle {
   photo_path?: string | null;
@@ -381,12 +382,14 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
 
       <main className="main-content">
         {error && <div className="error-banner"><AlertTriangle size={18} />{error}<button onClick={() => setError('')}><X size={17} /></button></div>}
-{view === 'dashboard' && <><Dashboard onNavigate={(section: string) => {   if (['dashboard', 'inventory', 'expenses', 'calculators', 'simulador', 'reports', 'sales', 'finance'].includes(section)) {     navigate(section as View);   } }} isAdmin={isAdmin} activeVehicles={activeVehicles} selectedMonth={selectedMonth} setSelectedMonth={setSelectedMonth} monthUtility={monthUtility} monthSalesTotal={monthSalesTotal} officeTotal={officeTotal} potentialProfit={potentialProfit} documentationAlerts={documentationAlerts} physicalAging={physicalAging} onSeeInventory={() => setView('inventory')} onSell={setSellingVehicle} onManageExpenses={setExpenseVehicle} vehicleExpenses={vehicleExpenses} vehicles={vehicles} sales={sales} officeExpenses={officeExpenses} salePayments={salePayments} dailyStayCost={settings.daily_stay_cost} /></>}
+{view === 'dashboard' && <><Dashboard onNavigate={(section: string) => {   if (['dashboard', 'inventory', 'expenses', 'calculators', 'simulador', 'reports', 'sales', 'finance', 'connect'].includes(section)) {     navigate(section as View);   } }} isAdmin={isAdmin} activeVehicles={activeVehicles} selectedMonth={selectedMonth} setSelectedMonth={setSelectedMonth} monthUtility={monthUtility} monthSalesTotal={monthSalesTotal} officeTotal={officeTotal} potentialProfit={potentialProfit} documentationAlerts={documentationAlerts} physicalAging={physicalAging} onSeeInventory={() => setView('inventory')} onSell={setSellingVehicle} onManageExpenses={setExpenseVehicle} vehicleExpenses={vehicleExpenses} vehicles={vehicles} sales={sales} officeExpenses={officeExpenses} salePayments={salePayments} dailyStayCost={settings.daily_stay_cost} /></>}
         {view === 'sales' && <CommercialView key={view} finance={false} isAdmin={isAdmin} vehicles={vehicles} sales={sales} expenses={vehicleExpenses} payments={salePayments} dailyStayCost={settings.daily_stay_cost} onEdit={(v,s)=>{if(isAdmin){setEditingSale(s);setSellingVehicle(v);}}} onExpenses={setExpenseVehicle}/>}
         {view === 'finance' && <><section className="page-heading"><div><p className="eyebrow">CONTROL FINANCIERO</p><h2>Finanzas <span>y balance</span></h2><p className="muted">Situación contable, gastos y compromisos financieros.</p></div></section><BalanceResumen isAdmin={isAdmin}/></>}
         {view === 'reports' && <Reports vehicles={vehicles} sales={sales} vehicleExpenses={vehicleExpenses} salePayments={salePayments} officeExpenses={officeExpenses} monthPrefix={monthPrefix} dailyStayCost={settings.daily_stay_cost} />}
         {view === 'inventory' && <Inventory onCalculators={()=>navigate('calculators')} onSimulator={()=>navigate('simulador')} isAdmin={isAdmin} vehicles={vehicles} sales={sales} vehicleExpenses={vehicleExpenses} search={search} setSearch={setSearch} onAdd={() => { setEditingVehicle(null); setShowVehicleForm(true); }} onEdit={(v) => { setEditingVehicle(null); setEditingVehicle(v); setShowVehicleForm(true); }} onDelete={removeVehicle} onSell={(v) => { setEditingSale(null); setSellingVehicle(v); }} onEditSale={(v, sale) => { setEditingSale(sale); setSellingVehicle(v); }} onRestoreSale={async (v, sale) => { const saleResult = await supabase.from('carwin_sales').update({ status: 'cancelled' }).eq('id', sale.id); const vehicleResult = await supabase.from('carwin_vehicles').update({ status: 'active' }).eq('id', v.id); if (saleResult.error || vehicleResult.error) { setError('No se pudo devolver el auto a activos.'); return; } void loadData(); }} onManageExpenses={setExpenseVehicle} />}
         {view === 'expenses' && <OfficeExpenses isAdmin={isAdmin} expenses={officeExpenses} monthPrefix={monthPrefix} onAdd={() => setShowOfficeForm(true)} onDelete={async (id) => { if (!isAdmin || !window.confirm('¿Eliminar este gasto?')) return; const result = await supabase.from('carwin_office_expenses').delete().eq('id', id).select('id').maybeSingle(); if (result.error || !result.data) { setError('No se pudo eliminar el gasto.'); return; } setOfficeExpenses((items) => items.filter((item) => item.id !== id)); }} />}
+        {view === 'connect' && <section className="page-heading"><div><p className="eyebrow">CONEXIÓN DE INVENTARIOS</p><h2>CARWIN <span>CONNECT</span></h2><p className="muted">Comparación en solo lectura entre CONTROL y la página web.</p></div></section>}
+        {view === 'connect' && <CarwinConnect vehicles={vehicles} sales={sales} />}
         {view === 'calculators' && <Calculators settings={settings} />}
         {view === 'simulador' && <SimuladorCuotas ufValue={settings.uf_value} />}
       </main>

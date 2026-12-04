@@ -1,7 +1,7 @@
 import {
   CarFront, Handshake, Wallet, Calculator,
   ClipboardCheck, Users, LayoutDashboard,
-  Globe, Megaphone, Bot, FileText, BarChart3
+  Globe, Megaphone, Bot, FileText, BarChart3, Link2
 } from 'lucide-react';
 
 type Props = {
@@ -17,6 +17,7 @@ const modules = [
   { name: 'CRM', icon: Users, color: '#FF6500', id: 'crm' },
   { name: 'Dashboard', icon: LayoutDashboard, color: '#438DFF', id: 'dashboard' },
   { name: 'CARWIN.CL', icon: Globe, color: '#438DFF', id: 'web' },
+  { name: 'CARWIN CONNECT', icon: Link2, color: '#00E5FF', id: 'connect' },
   { name: 'Portales', icon: Megaphone, color: '#FF6500', id: 'portales' },
   { name: 'Denyse IA', icon: Bot, color: '#FF008C', id: 'denyse' },
   { name: 'Documentos', icon: FileText, color: '#B4BCC8', id: 'documentos' },
@@ -51,6 +52,8 @@ export default function CentroOperaciones({ onNavigate }: Props) {
     window.open('https://carwin-peritaje-express.ai.studio', '_blank', 'noopener,noreferrer');
   } else if (id === 'web') {
     window.open('https://carwin.cl', '_blank', 'noopener,noreferrer');
+  } else if (id === 'connect') {
+    onNavigate(id);
   } else {
     onNavigate(id);
   }
