@@ -25,9 +25,10 @@ interface ControlRow {
   status: string;
 }
 
-type MatchKind = 'ok' | 'price' | 'only_control' | 'only_web';
+type MatchKind = 'ok' | 'price' | 'only_control' | 'only_web' | 'invalid';
 
 interface MatchRow {
+  key?: string;
   plate: string;
   marca: string;
   modelo: string;
@@ -50,13 +51,17 @@ type Props = {
   sales: { vehicle_id: string; real_sale_price: number; status: 'completed' | 'cancelled' }[];
 };
 
-const normalizePlate = (value: string) => value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+const normalizePlate = (value: string) => (value ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 const pct = (value: number) => `${(Math.round(value * 10) / 10).toLocaleString('es-CL')}%`;
-const signMoney = (value: number) => `${value > 0 ? '+' : ''}${money(value)}`;
+const signMoney = (value: number) => `${value < 0 ? '-' : value > 0 ? '+' : ''}${money(Math.abs(value))}`;
 
 const matchLabel = (r: MatchRow) => {
+  if (!r.plate) return 'Sin patente';
   if (r.duplicated) return 'Patente duplicada';
+  if (r.match === 'invalid') return 'Precio no válido';
+  if (r.controlStatus === 'sold') return 'Vendido publicado';
+  if (r.controlStatus === 'removed') return 'Retirado publicado';
   if (r.match === 'ok') return 'Coincide';
   if (r.match === 'price') return 'Precio distinto';
   if (r.match === 'only_control') return 'Pendiente publicar';
@@ -74,6 +79,8 @@ export default function CarwinConnect({ vehicles, sales }: Props) {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [sortKey, setSortKey] = useState<SortKey>('marca');
   const [sortAsc, setSortAsc] = useState(true);
+  const [direction, setDirection] = useState<'web' | 'control'>('web');
+  const [showSimulation, setShowSimulation] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const controlRows: ControlRow[] = useMemo(() => vehicles.map((v) => {
@@ -87,288 +94,3 @@ export default function CarwinConnect({ vehicles, sales }: Props) {
   }), [vehicles, sales]);
 
   const report = useMemo(() => {
-    const webList = webVehicles ?? [];
-    const webCounts = new Map<string, number>();
-    for (const w of webList) {
-      const key = normalizePlate(w.patente);
-      if (key) webCounts.set(key, (webCounts.get(key) ?? 0) + 1);
-    }
-    const controlCounts = new Map<string, number>();
-    for (const c of controlRows) {
-      if (c.plate) controlCounts.set(c.plate, (controlCounts.get(c.plate) ?? 0) + 1);
-    }
-    const isDuplicated = (plate: string) => (webCounts.get(plate) ?? 0) > 1 || (controlCounts.get(plate) ?? 0) > 1;
-
-    const rows: MatchRow[] = [];
-    const seenControl = new Set<string>();
-    for (const c of controlRows) {
-      if (!c.plate || seenControl.has(c.plate)) continue;
-      seenControl.add(c.plate);
-      const web = webList.find((w) => normalizePlate(w.patente) === c.plate);
-      if (web) {
-        const diff = c.price && web.precio ? c.price - web.precio : null;
-        const diffPct = diff !== null && web.precio ? (diff / web.precio) * 100 : null;
-        const [marca, ...restModelo] = c.model.split(' ');
-        rows.push({
-          plate: c.plate, marca, modelo: restModelo.join(' ') || c.model, anio: web.anio ?? null,
-          controlPrice: c.price || null, webPrice: web.precio || null, diff, diffPct,
-          match: diff !== null && diff !== 0 ? 'price' : 'ok', duplicated: isDuplicated(c.plate),
-          controlStatus: c.status, webStatus: web.estado,
-        });
-      } else if (c.status === 'active') {
-        const [marca, ...restModelo] = c.model.split(' ');
-        rows.push({ plate: c.plate, marca, modelo: restModelo.join(' ') || c.model, anio: null, controlPrice: c.price || null, webPrice: null, diff: null, diffPct: null, match: 'only_control', duplicated: isDuplicated(c.plate), controlStatus: c.status });
-      }
-    }
-    for (const w of webList) {
-      const plate = normalizePlate(w.patente);
-      if (!plate || seenControl.has(plate)) continue;
-      rows.push({ plate, marca: w.marca, modelo: `${w.modelo} ${w.version}`.trim(), anio: w.anio ?? null, controlPrice: null, webPrice: w.precio || null, diff: null, diffPct: null, match: 'only_web', duplicated: isDuplicated(plate), webStatus: w.estado });
-    }
-
-    const matchedRows = rows.filter((r) => r.match === 'ok' || r.match === 'price');
-    const stats = {
-      controlTotal: vehicles.length,
-      controlActive: controlRows.filter((c) => c.status === 'active').length,
-      webCount: webList.length,
-      matched: matchedRows.length,
-      priceOk: rows.filter((r) => r.match === 'ok').length,
-      priceDiffs: rows.filter((r) => r.match === 'price').length,
-      pendingPublish: rows.filter((r) => r.match === 'only_control' && r.controlStatus === 'active').length,
-      soldPublished: rows.filter((r) => r.match !== 'only_web' && r.controlStatus === 'sold' && r.webStatus).length,
-      onlyWeb: rows.filter((r) => r.match === 'only_web').length,
-      duplicated: rows.filter((r) => r.duplicated).length,
-      inventoryPct: webList.length ? (matchedRows.length / webList.length) * 100 : 0,
-      pricePct: matchedRows.length ? (rows.filter((r) => r.match === 'ok').length / matchedRows.length) * 100 : 0,
-    };
-    return { rows, stats };
-  }, [webVehicles, controlRows, vehicles]);
-
-  const visibleRows = useMemo(() => {
-    if (!report) return [];
-    const term = query0.trim().toLowerCase();
-    let rows = report.rows;
-    if (term) rows = rows.filter((r) => `${r.plate} ${r.marca} ${r.modelo}`.toLowerCase().includes(term));
-    if (filter === 'ok' || filter === 'price' || filter === 'only_control' || filter === 'only_web') rows = rows.filter((r) => r.match === filter);
-    else if (filter === 'sold_published') rows = rows.filter((r) => r.controlStatus === 'sold' && r.webStatus);
-    else if (filter === 'problems') rows = rows.filter((r) => r.duplicated || r.match !== 'ok');
-    const dir = sortAsc ? 1 : -1;
-    const val = (r: MatchRow): string | number => {
-      switch (sortKey) {
-        case 'marca': return r.marca.toLowerCase();
-        case 'modelo': return r.modelo.toLowerCase();
-        case 'anio': return r.anio ?? 0;
-        case 'controlPrice': return r.controlPrice ?? -1;
-        case 'webPrice': return r.webPrice ?? -1;
-        case 'diff': return r.diff ?? Number.NaN;
-        case 'match': return r.match;
-      }
-    };
-    return [...rows].sort((a, b) => {
-      const va = val(a), vb = val(b);
-      if (typeof va === 'number' && typeof vb === 'number') {
-        if (Number.isNaN(va)) return 1;
-        if (Number.isNaN(vb)) return -1;
-        return (va - vb) * dir;
-      }
-      return String(va).localeCompare(String(vb)) * dir;
-    });
-  }, [report, query0, filter, sortKey, sortAsc]);
-
-  const toggleSort = (key: SortKey) => {
-    if (sortKey === key) setSortAsc((v) => !v);
-    else { setSortKey(key); setSortAsc(true); }
-  };
-
-  const query = async () => {
-    setLoading(true); setError(''); setPending(false);
-    try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const jwt = sessionData.session?.access_token;
-      if (!jwt) throw new Error('Sesión no disponible. Vuelve a iniciar sesión.');
-      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/carwin-connect`, {
-        headers: { Authorization: `Bearer ${jwt}` },
-      });
-      const body = await response.json().catch(() => null);
-      if (response.status === 503 && body?.error === 'pending_secret') { setPending(true); setWebVehicles(null); return; }
-      if (!response.ok) throw new Error(body?.error ?? `Consulta falló (${response.status})`);
-      if (!body?.ok || !Array.isArray(body.vehiculos)) throw new Error('Respuesta inesperada del servidor.');
-      setWebVehicles(body.vehiculos as WebVehicle[]);
-      setLastQuery(new Intl.DateTimeFormat('es-CL', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date()));
-      setSelected(new Set());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo consultar el inventario WEB.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => { void query(); }, []);
-
-  const s = report?.stats;
-  const stats = s ? [
-    { label: 'Histórico CONTROL', value: String(s.controlTotal), color: '#65bfff' },
-    { label: 'Stock activo CONTROL', value: String(s.controlActive), color: '#00E5FF' },
-    { label: 'Publicado WEB', value: String(s.webCount), color: '#53efb2' },
-    { label: 'Coincidentes', value: String(s.matched), color: '#ffd45e' },
-    { label: 'Precios OK', value: String(s.priceOk), color: '#53efb2' },
-    { label: 'Dif. precio', value: String(s.priceDiffs), color: s.priceDiffs ? '#ff8795' : '#53efb2' },
-    { label: 'Sin publicar', value: String(s.pendingPublish), color: '#ffb000' },
-    { label: 'Vendidos publicados', value: String(s.soldPublished), color: '#ff8795' },
-    { label: 'Solo en WEB', value: String(s.onlyWeb), color: '#c5aaff' },
-    { label: 'Duplicadas/faltantes', value: String(s.duplicated + s.onlyWeb + s.pendingPublish), color: '#ff8795' },
-    { label: 'Coincidencia inventario', value: pct(s.inventoryPct), color: '#D6AD54' },
-    { label: 'Coincidencia precios', value: pct(s.pricePct), color: '#D6AD54' },
-  ] : [];
-
-  const filters: { key: FilterKey; label: string }[] = [
-    { key: 'all', label: 'Todos' },
-    { key: 'ok', label: 'Coincidentes' },
-    { key: 'price', label: 'Dif. precios' },
-    { key: 'only_control', label: 'Pendientes publicar' },
-    { key: 'sold_published', label: 'Vendidos publicados' },
-    { key: 'only_web', label: 'Solo en WEB' },
-    { key: 'problems', label: 'Duplicadas o faltantes' },
-  ];
-
-  const allVisibleSelected = visibleRows.length > 0 && visibleRows.every((r) => selected.has(r.plate));
-  const toggleAll = () => {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (allVisibleSelected) visibleRows.forEach((r) => next.delete(r.plate));
-      else visibleRows.forEach((r) => next.add(r.plate));
-      return next;
-    });
-  };
-  const toggleRow = (plate: string) => {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(plate)) next.delete(plate); else next.add(plate);
-      return next;
-    });
-  };
-
-  const sortIcon = (key: SortKey) => <ArrowUpDown size={13} style={{ opacity: sortKey === key ? 1 : 0.4, verticalAlign: 'middle' }} />;
-
-  return (
-    <section className="page-heading" style={{ display: 'block' }}>
-      <div style={{ background: 'linear-gradient(145deg,#0c2a4d,#081d3a)', border: '1px solid #2a9df4', borderRadius: 16, padding: 20, marginBottom: 14 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-          <div>
-            <p style={{ color: '#00E5FF', fontSize: 11, letterSpacing: 1.5, fontWeight: 700, margin: 0 }}>CARWIN CONNECT PRO 2.0 · SOLO LECTURA</p>
-            <h2 style={{ color: '#fff', margin: '4px 0 2px', fontSize: 22 }}>Conexión CONTROL ↔ CARWIN.CL</h2>
-            <p style={{ color: '#9fb6cf', fontSize: 13, margin: 0 }}>
-              {lastQuery ? `Última consulta exitosa: ${lastQuery}` : 'Compara inventarios por patente normalizada.'}
-            </p>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: pending ? '#4c3508' : error ? '#4a1523' : '#0a3d2e', color: pending ? '#ffcc43' : error ? '#ff8795' : '#35ecc1', padding: '6px 12px', borderRadius: 999, fontSize: 12, fontWeight: 700 }}>
-              {pending ? <AlertTriangle size={14} /> : error ? <XCircle size={14} /> : webVehicles ? <CheckCircle2 size={14} /> : <Globe size={14} />}
-              {pending ? 'PENDIENTE DE CONFIGURAR' : error ? 'SIN CONEXIÓN' : webVehicles ? 'CONECTADO' : 'CONSULTANDO...'}
-            </span>
-            <button onClick={() => void query()} disabled={loading} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: '#0055FF', border: 0, color: '#fff', fontWeight: 700, padding: '10px 16px', borderRadius: 10, cursor: loading ? 'wait' : 'pointer' }}>
-              <RefreshCw size={16} className={loading ? 'cw-spin' : undefined} /> Consultar inventario
-            </button>
-          </div>
-        </div>
-
-        {pending && <p style={{ color: '#ffcc43', fontSize: 13, marginTop: 12 }}>Falta configurar el secreto del servidor CARWIN_CONNECT_TOKEN. La integración queda pendiente hasta que se configure.</p>}
-        {error && !pending && <p style={{ color: '#ff8795', fontSize: 13, marginTop: 12 }}>{error}</p>}
-
-        {s && (
-          <>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10, marginTop: 16 }}>
-              {stats.map((st) => (
-                <div key={st.label} style={{ background: '#0a2138', border: `1px solid ${st.color}55`, borderRadius: 12, padding: '10px 12px' }}>
-                  <small style={{ color: '#9fb6cf', fontSize: 11 }}>{st.label}</small>
-                  <strong style={{ display: 'block', color: st.color, fontSize: 24 }}>{st.value}</strong>
-                </div>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap', alignItems: 'center' }}>
-              <div className="search-box" style={{ flex: '1 1 240px', margin: 0 }}>
-                <Search size={19} />
-                <input value={query0} onChange={(e) => setQuery0(e.target.value)} placeholder="Buscar por patente, marca o modelo..." />
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-              {filters.map((f) => (
-                <button key={f.key} onClick={() => setFilter(f.key)} style={{
-                  background: filter === f.key ? '#00AFC0' : '#0a2138', color: filter === f.key ? '#061426' : '#9fb6cf',
-                  border: `1px solid ${filter === f.key ? '#00E5F2' : '#2a4a72'}`, borderRadius: 999,
-                  padding: '6px 13px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                }}>{f.label}</button>
-              ))}
-            </div>
-
-            <div style={{ overflowX: 'auto', marginTop: 14 }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 900 }}>
-                <thead>
-                  <tr style={{ color: '#00E5FF', fontSize: 12, textAlign: 'left' }}>
-                    <th style={{ padding: '8px 10px' }}>
-                      <input type="checkbox" checked={allVisibleSelected} onChange={toggleAll} aria-label="Seleccionar todos" />
-                    </th>
-                    <th style={{ padding: '8px 10px' }}>Patente</th>
-                    <th style={{ padding: '8px 10px', cursor: 'pointer' }} onClick={() => toggleSort('marca')}>Marca {sortIcon('marca')}</th>
-                    <th style={{ padding: '8px 10px', cursor: 'pointer' }} onClick={() => toggleSort('modelo')}>Modelo {sortIcon('modelo')}</th>
-                    <th style={{ padding: '8px 10px', cursor: 'pointer' }} onClick={() => toggleSort('anio')}>Año {sortIcon('anio')}</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right', cursor: 'pointer' }} onClick={() => toggleSort('controlPrice')}>Precio CONTROL {sortIcon('controlPrice')}</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right', cursor: 'pointer' }} onClick={() => toggleSort('webPrice')}>Precio WEB {sortIcon('webPrice')}</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right', cursor: 'pointer' }} onClick={() => toggleSort('diff')}>Dif. CLP {sortIcon('diff')}</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>Dif. %</th>
-                    <th style={{ padding: '8px 10px', cursor: 'pointer' }} onClick={() => toggleSort('match')}>Estado {sortIcon('match')}</th>
-                    <th style={{ padding: '8px 10px' }}>Acción</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleRows.map((r) => (
-                    <tr key={r.plate} style={{ borderTop: '1px solid #1d3a5c', color: '#e8f0fa', fontSize: 14, background: r.duplicated ? '#2a1a4a33' : undefined }}>
-                      <td style={{ padding: '9px 10px' }}>
-                        <input type="checkbox" checked={selected.has(r.plate)} onChange={() => toggleRow(r.plate)} aria-label={`Seleccionar ${r.plate}`} />
-                      </td>
-                      <td style={{ padding: '9px 10px', fontWeight: 700 }}>{r.plate}</td>
-                      <td style={{ padding: '9px 10px' }}>{r.marca}</td>
-                      <td style={{ padding: '9px 10px' }}>{r.modelo}</td>
-                      <td style={{ padding: '9px 10px' }}>{r.anio ?? '—'}</td>
-                      <td style={{ padding: '9px 10px', textAlign: 'right' }}>{r.controlPrice === null ? '—' : money(r.controlPrice)}</td>
-                      <td style={{ padding: '9px 10px', textAlign: 'right' }}>{r.webPrice === null ? '—' : money(r.webPrice)}</td>
-                      <td style={{ padding: '9px 10px', textAlign: 'right', color: r.diff === null ? '#9fb6cf' : r.diff === 0 ? '#53efb2' : r.diff > 0 ? '#ffb000' : '#ff8795', fontWeight: 700 }}>
-                        {r.diff === null ? '—' : signMoney(r.diff)}
-                      </td>
-                      <td style={{ padding: '9px 10px', textAlign: 'right', color: r.diffPct === null ? '#9fb6cf' : r.diffPct === 0 ? '#53efb2' : r.diffPct > 0 ? '#ffb000' : '#ff8795' }}>
-                        {r.diffPct === null ? '—' : `${r.diffPct > 0 ? '+' : ''}${pct(r.diffPct)}`}
-                      </td>
-                      <td style={{ padding: '9px 10px' }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700, color: matchColor(r) }}>
-                          {r.duplicated ? <><Copy size={14} /> {matchLabel(r)}</> :
-                            r.match === 'ok' ? <><CheckCircle2 size={14} /> Coincide</> :
-                            r.match === 'price' ? <><AlertTriangle size={14} /> Precio distinto</> :
-                            r.match === 'only_control' ? <><CarFront size={14} /> Pendiente publicar</> :
-                            <><Globe size={14} /> Solo WEB</>}
-                        </span>
-                      </td>
-                      <td style={{ padding: '9px 10px' }}>
-                        <button
-                          onClick={() => window.open('https://carwin.cl', '_blank', 'noopener,noreferrer')}
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: '#0757A6', border: '1px solid #38B6FF', color: '#fff', borderRadius: 8, padding: '6px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
-                          title="Abrir carwin.cl"
-                        >
-                          <ExternalLink size={13} /> Ver
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {!visibleRows.length && <p style={{ color: '#9fb6cf', fontSize: 13, padding: '14px 4px' }}>No hay vehículos para este filtro o búsqueda.</p>}
-            </div>
-            <p style={{ color: '#9fb6cf', fontSize: 12, marginTop: 10 }}>
-              Diferencia = precio CONTROL − precio WEB (referencia comercial). Los registros con patentes duplicadas o ambiguas quedan excluidos de cualquier propuesta automática. Ningún precio se actualiza automáticamente.
-            </p>
-          </>
-        )}
-      </div>
-    </section>
-  );
-}
