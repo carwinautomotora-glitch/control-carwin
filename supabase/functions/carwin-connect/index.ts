@@ -31,8 +31,47 @@ Deno.serve(async (req: Request) => {
 
     const { data: userData, error: userError } = await supabase.auth.getUser(jwt);
     if (userError || !userData?.user || userData.user.id !== ADMIN_USER_ID) {
-      return new Response(JSON.stringify({ error: "Solo el administrador puede consultar CARWIN CONNECT." }), {
+      return new Response(JSON.stringify({ error: "Solo el administrador puede usar CARWIN CONNECT." }), {
         status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const url = new URL(req.url);
+    const isWrite = req.method === "POST" && url.pathname.endsWith("/write-price");
+
+    if (isWrite) {
+      const writeToken = Deno.env.get("CARWIN_CONNECT_WRITE_TOKEN");
+      if (!writeToken) {
+        return new Response(
+          JSON.stringify({ error: "pending_secret", message: "Falta el secreto CARWIN_CONNECT_WRITE_TOKEN." }),
+          { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+      const body = await req.json().catch(() => null);
+      const items = Array.isArray(body?.precios) ? body.precios : [];
+      const clean = items
+        .map((p: unknown) => p as { patente?: unknown; precio?: unknown })
+        .filter((p) => typeof p.patente === "string" && p.patente.trim() !== "" && typeof p.precio === "number" && Number.isFinite(p.precio) && p.precio > 0)
+        .map((p) => ({ patente: (p.patente as string).trim().toUpperCase(), precio: p.precio as number }));
+      if (!clean.length) {
+        return new Response(JSON.stringify({ error: "No hay cambios de precio válidos para enviar." }), {
+          status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const upstream = await fetch("https://carwin-web-v11.onrender.com/api/connect/v2/price", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${writeToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ precios: clean }),
+      });
+      const payload = await upstream.json().catch(() => null);
+      if (!upstream.ok) {
+        return new Response(
+          JSON.stringify({ error: payload?.message ?? payload?.error ?? `La API de CARWIN.CL rechazó la escritura (${upstream.status}).` }),
+          { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify(payload ?? { ok: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

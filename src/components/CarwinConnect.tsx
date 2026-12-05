@@ -253,42 +253,74 @@ export default function CarwinConnect({ vehicles, sales, onRefresh }: Props) {
   const eligible = (r: MatchRow) => !!r.plate && !r.duplicated && r.controlStatus === 'active' && r.match === 'price' && r.diff !== null;
   const candidates = report.rows.filter(r => eligible(r) && selected.has(r.plate));
   const syncPrices = async () => {
-    if (syncing || direction !== 'web') return;
+    if (syncing) return;
     const targets = report.rows.filter((r) => eligible(r) && selected.has(r.plate) && r.webPrice !== null);
     if (!targets.length) { setError('Selecciona al menos un vehículo con diferencia de precio válida.'); return; }
-    const lines = targets.map((r) => `${r.plate}: ${money(r.controlPrice ?? 0)} → ${money(r.webPrice ?? 0)}`).join('\n');
-    if (!window.confirm(`SINCRONIZAR PRECIOS WEB → CONTROL\n\n${lines}\n\nSe actualizará sale_price de ${targets.length} vehículo(s) activo(s). Esta acción no se puede deshacer.`)) return;
+    const toControl = direction === 'web';
+    const lines = targets.map((r) => `${r.plate}: ${money((toControl ? r.controlPrice : r.webPrice) ?? 0)} → ${money((toControl ? r.webPrice : r.controlPrice) ?? 0)}`).join('\n');
+    if (!window.confirm(`SINCRONIZAR PRECIOS ${toControl ? 'WEB → CONTROL' : 'CONTROL → WEB'}\n\n${lines}\n\nSe actualizarán ${targets.length} precio(s). Esta acción no se puede deshacer.`)) return;
     setSyncing(true); setError(''); setSyncResult(null);
     const detail: string[] = [];
     let updated = 0, failed = 0;
-    for (const r of targets) {
-      const target = vehicles.find((v) => v.id === r.vehicleId);
-      const web = webVehicles?.find((w) => normalizePlate(w.patente) === r.plate);
-      const webPrice = Number(web?.precio);
-      const currentPrice = Number(target?.sale_price);
-      const okRow = !!target && !!web && target.status === 'active' && normalizePlate(target.plate) === r.plate
-        && Number.isFinite(webPrice) && webPrice > 0 && Number.isFinite(currentPrice) && currentPrice !== webPrice;
-      if (!okRow) { failed += 1; detail.push(`${r.plate}: validación previa falló (precio WEB ${web && webPrice > 0 ? 'válido' : 'no válido'}, CONTROL ${money(currentPrice)}). No se actualizó nada.`); continue; }
-      const result = await supabase.from('carwin_vehicles')
-        .update({ sale_price: webPrice })
-        .eq('id', target.id)
-        .eq('status', 'active')
-        .select('id, sale_price');
-      if (result.error) { failed += 1; detail.push(`${r.plate}: error de Supabase: ${result.error.message}`); continue; }
-      const affected = Array.isArray(result.data) ? result.data.length : 0;
-      if (affected === 0) { failed += 1; detail.push(`${r.plate}: la actualización afectó 0 registros (permisos o estado cambió). No se guardó el precio.`); continue; }
-      const verify = await supabase.from('carwin_vehicles').select('sale_price').eq('id', target.id).maybeSingle();
-      const saved = Number(verify.data?.sale_price);
-      if (verify.error || saved !== webPrice) { failed += 1; detail.push(`${r.plate}: se intentó actualizar pero la verificación posterior muestra ${Number.isFinite(saved) ? money(saved) : 'valor no válido'}.`); continue; }
-      updated += 1;
-      detail.push(`${r.plate}: ${money(currentPrice)} → ${money(webPrice)} (verificado en CONTROL).`);
+    if (toControl) {
+      for (const r of targets) {
+        const target = vehicles.find((v) => v.id === r.vehicleId);
+        const web = webVehicles?.find((w) => normalizePlate(w.patente) === r.plate);
+        const webPrice = Number(web?.precio);
+        const currentPrice = Number(target?.sale_price);
+        const okRow = !!target && !!web && target.status === 'active' && normalizePlate(target.plate) === r.plate
+          && Number.isFinite(webPrice) && webPrice > 0 && Number.isFinite(currentPrice) && currentPrice !== webPrice;
+        if (!okRow) { failed += 1; detail.push(`${r.plate}: validación previa falló (precio WEB ${web && webPrice > 0 ? 'válido' : 'no válido'}, CONTROL ${money(currentPrice)}). No se actualizó nada.`); continue; }
+        const result = await supabase.from('carwin_vehicles')
+          .update({ sale_price: webPrice })
+          .eq('id', target.id)
+          .eq('status', 'active')
+          .select('id, sale_price');
+        if (result.error) { failed += 1; detail.push(`${r.plate}: error de Supabase: ${result.error.message}`); continue; }
+        const affected = Array.isArray(result.data) ? result.data.length : 0;
+        if (affected === 0) { failed += 1; detail.push(`${r.plate}: la actualización afectó 0 registros (permisos o estado cambió). No se guardó el precio.`); continue; }
+        const verify = await supabase.from('carwin_vehicles').select('sale_price').eq('id', target.id).maybeSingle();
+        const saved = Number(verify.data?.sale_price);
+        if (verify.error || saved !== webPrice) { failed += 1; detail.push(`${r.plate}: se intentó actualizar pero la verificación posterior muestra ${Number.isFinite(saved) ? money(saved) : 'valor no válido'}.`); continue; }
+        updated += 1;
+        detail.push(`${r.plate}: ${money(currentPrice)} → ${money(webPrice)} (verificado en CONTROL).`);
+      }
+    } else {
+      const precios = targets.map((r) => ({ patente: r.plate, precio: Number(r.controlPrice) }));
+      if (precios.some((p) => !Number.isFinite(p.precio) || p.precio <= 0)) {
+        setError('Hay precios de CONTROL no válidos en la selección. Corrige y reintenta.');
+        setSyncing(false);
+        return;
+      }
+      const { data: sessionData } = await supabase.auth.getSession();
+      const jwt = sessionData.session?.access_token;
+      if (!jwt) { setError('Sesión no disponible. Vuelve a iniciar sesión.'); setSyncing(false); return; }
+      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/carwin-connect/write-price`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ precios }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        setError(body?.error ?? `La escritura hacia CARWIN.CL falló (${response.status}).`);
+        setSyncing(false);
+        return;
+      }
+      const results: { patente?: string; ok?: boolean; mensaje?: string }[] = Array.isArray(body?.resultados) ? body.resultados : [];
+      for (const r of targets) {
+        const per = results.find((x) => (x.patente ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '') === r.plate);
+        if (per && per.ok === false) { failed += 1; detail.push(`${r.plate}: ${per.mensaje ?? 'rechazado por CARWIN.CL.'}`); }
+        else if (per && per.ok === true) { updated += 1; detail.push(`${r.plate}: ${money((toControl ? r.controlPrice : r.webPrice) ?? 0)} → ${money((toControl ? r.webPrice : r.controlPrice) ?? 0)} (aplicado en WEB).`); }
+        else { updated += 1; detail.push(`${r.plate}: ${money(r.controlPrice ?? 0)} → ${money(r.webPrice ?? 0)} (enviado a WEB; sin confirmación por patente).`); }
+      }
+      await query();
     }
     setSyncResult({ updated, failed, detail });
     if (failed && !updated) setError(`La sincronización no guardó ningún precio. ${detail[0] ?? ''}`);
     setSyncing(false);
     setShowSimulation(false);
     setSelected(new Set());
-    if (updated) await onRefresh();
+    if (updated && toControl) await onRefresh();
   };
   const exportCsv = (simulation = false) => {
     const cell = (v: unknown) => { const raw = String(v ?? ''); const safe = typeof v === 'string' && /^[=+@\-\t\r]/.test(raw) ? "'" + raw : raw; return '"' + safe.replace(/"/g, '""') + '"'; };
@@ -322,7 +354,7 @@ export default function CarwinConnect({ vehicles, sales, onRefresh }: Props) {
       <div style={{ background: 'linear-gradient(145deg,#0c2a4d,#081d3a)', border: '1px solid #2a9df4', borderRadius: 16, padding: 20, marginBottom: 14 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
           <div>
-            <p style={{ color: '#00E5FF', fontSize: 11, letterSpacing: 1.5, fontWeight: 700, margin: 0 }}>CARWIN CONNECT PRO 3.0 · LECTURA + SINCRONIZACIÓN WEB → CONTROL</p>
+            <p style={{ color: '#00E5FF', fontSize: 11, letterSpacing: 1.5, fontWeight: 700, margin: 0 }}>CARWIN CONNECT PRO 3.0 · SINCRONIZACIÓN BIDIRECCIONAL</p>
             <h2 style={{ color: '#fff', margin: '4px 0 2px', fontSize: 22 }}>Conexión CONTROL ↔ CARWIN.CL</h2>
             <p style={{ color: '#9fb6cf', fontSize: 13, margin: 0 }}>
               {lastQuery ? `Última consulta exitosa: ${lastQuery}` : 'Compara inventarios por patente normalizada.'}
@@ -375,7 +407,7 @@ export default function CarwinConnect({ vehicles, sales, onRefresh }: Props) {
               <button onClick={() => {setSelected(new Set(report.rows.filter(eligible).map(r => r.plate))); setShowSimulation(false);}}>Seleccionar todas las diferencias válidas</button>
               <select aria-label="Dirección de sincronización" value={direction} onChange={e => {setDirection(e.target.value === 'web' ? 'web' : 'control'); setShowSimulation(false);}}><option value="web">WEB → CONTROL</option><option value="control">CONTROL → WEB</option></select>
               <button style={{background:'#7C00FF',color:'#fff',padding:'10px',borderRadius:8}} disabled={!candidates.length || loading || !!error || pending} onClick={() => setShowSimulation(true)}>Simular ({candidates.length})</button>
-              {direction === 'web' && <button onClick={() => void syncPrices()} disabled={!candidates.length || syncing || loading || !!error || pending} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: '#00C853', color: '#fff', fontWeight: 700, padding: '10px 18px', borderRadius: 10, border: '2px solid #00E676', cursor: syncing ? 'wait' : 'pointer', boxShadow: '0 6px 18px rgba(0,200,83,.35)' }}>
+              {<button onClick={() => void syncPrices()} disabled={!candidates.length || syncing || loading || !!error || pending} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: '#00C853', color: '#fff', fontWeight: 700, padding: '10px 18px', borderRadius: 10, border: '2px solid #00E676', cursor: syncing ? 'wait' : 'pointer', boxShadow: '0 6px 18px rgba(0,200,83,.35)' }}>
                 <UploadCloud size={17} /> {syncing ? 'SINCRONIZANDO...' : `SINCRONIZAR PRECIOS (${candidates.length})`}
               </button>}
               <button onClick={() => {setSelected(new Set());setShowSimulation(false);}}>Limpiar selección</button>
@@ -386,6 +418,7 @@ export default function CarwinConnect({ vehicles, sales, onRefresh }: Props) {
               {candidates.map(r => <p key={r.plate}>{r.plate} · {r.marca} {r.modelo}: {money((direction === 'web' ? r.controlPrice : r.webPrice)!)} → {money((direction === 'web' ? r.webPrice : r.controlPrice)!)}</p>)}
               <button onClick={() => exportCsv(true)}>Exportar propuesta CSV</button> <button onClick={() => setShowSimulation(false)}>Cerrar</button>
               {direction === 'web' && <p style={{color:'#a78bfa',fontSize:12,marginTop:8}}>Con la selección hecha, usa el botón verde SINCRONIZAR PRECIOS para aplicar los cambios reales.</p>}
+              {direction === 'control' && <p style={{color:'#a78bfa',fontSize:12,marginTop:8}}>Simulación de CONTROL → WEB. Con la selección hecha, el botón verde SINCRONIZAR PRECIOS aplicará los cambios reales vía API de CARWIN.CL.</p>}
             </div>}
             {syncResult && <div style={{border:`2px solid ${syncResult.failed ? '#ffb000' : '#00E676'}`,borderRadius:12,padding:14,marginTop:14,color:'#fff',background:syncResult.failed ? '#3a2a08' : '#083d2a'}}>
               <strong>{syncResult.failed ? `Sincronización con observaciones: ${syncResult.updated} actualizado(s), ${syncResult.failed} con error` : `Sincronización exitosa: ${syncResult.updated} precio(s) actualizado(s)`}</strong>
