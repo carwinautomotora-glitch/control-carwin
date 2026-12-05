@@ -252,6 +252,25 @@ export default function CarwinConnect({ vehicles, sales, onRefresh }: Props) {
 
   const eligible = (r: MatchRow) => !!r.plate && !r.duplicated && r.controlStatus === 'active' && r.match === 'price' && r.diff !== null;
   const candidates = report.rows.filter(r => eligible(r) && selected.has(r.plate));
+
+  type HistoryEntry = { id: string; synced_at: string; user_email: string; patente: string; modelo: string; direccion: 'web_to_control' | 'control_to_web'; precio_anterior: number; precio_nuevo: number; resultado: 'exitoso' | 'fallido' | 'parcial'; detalle: string };
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'exitoso' | 'fallido' | 'parcial'>('all');
+  const [historyQuery, setHistoryQuery] = useState('');
+  const loadHistory = async () => {
+    const { data } = await supabase.from('carwin_sync_history').select('*').order('synced_at', { ascending: false }).limit(200);
+    if (Array.isArray(data)) setHistory(data as HistoryEntry[]);
+  };
+  useEffect(() => { void loadHistory(); }, []);
+
+  const logHistory = async (entry: Omit<HistoryEntry, 'id' | 'synced_at' | 'user_email'>) => {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const email = sessionData.session?.user?.email ?? '';
+    const result = await supabase.from('carwin_sync_history').insert({ ...entry, user_email: email });
+    if (result.error) setError(`No se pudo registrar en el historial: ${result.error.message}`);
+    else void loadHistory();
+  };
+
   const syncPrices = async () => {
     if (syncing) return;
     const targets = report.rows.filter((r) => eligible(r) && selected.has(r.plate) && r.webPrice !== null);
@@ -276,17 +295,18 @@ export default function CarwinConnect({ vehicles, sales, onRefresh }: Props) {
           .eq('id', target.id)
           .eq('status', 'active')
           .select('id, sale_price');
-        if (result.error) { failed += 1; detail.push(`${r.plate}: error de Supabase: ${result.error.message}`); continue; }
+        if (result.error) { failed += 1; detail.push(`${r.plate}: error de Supabase: ${result.error.message}`); void logHistory({ patente: r.plate, modelo: r.modelo, direccion: 'web_to_control', precio_anterior: currentPrice, precio_nuevo: webPrice, resultado: 'fallido', detalle: result.error.message }); continue; }
         const affected = Array.isArray(result.data) ? result.data.length : 0;
-        if (affected === 0) { failed += 1; detail.push(`${r.plate}: la actualización afectó 0 registros (permisos o estado cambió). No se guardó el precio.`); continue; }
+        if (affected === 0) { failed += 1; detail.push(`${r.plate}: la actualización afectó 0 registros (permisos o estado cambió). No se guardó el precio.`); void logHistory({ patente: r.plate, modelo: r.modelo, direccion: 'web_to_control', precio_anterior: currentPrice, precio_nuevo: webPrice, resultado: 'fallido', detalle: '0 registros afectados' }); continue; }
         const verify = await supabase.from('carwin_vehicles').select('sale_price').eq('id', target.id).maybeSingle();
         const saved = Number(verify.data?.sale_price);
-        if (verify.error || saved !== webPrice) { failed += 1; detail.push(`${r.plate}: se intentó actualizar pero la verificación posterior muestra ${Number.isFinite(saved) ? money(saved) : 'valor no válido'}.`); continue; }
+        if (verify.error || saved !== webPrice) { failed += 1; detail.push(`${r.plate}: se intentó actualizar pero la verificación posterior muestra ${Number.isFinite(saved) ? money(saved) : 'valor no válido'}.`); void logHistory({ patente: r.plate, modelo: r.modelo, direccion: 'web_to_control', precio_anterior: currentPrice, precio_nuevo: webPrice, resultado: 'fallido', detalle: `verificación posterior: ${Number.isFinite(saved) ? money(saved) : 'no válido'}` }); continue; }
         updated += 1;
         detail.push(`${r.plate}: ${money(currentPrice)} → ${money(webPrice)} (verificado en CONTROL).`);
+        void logHistory({ patente: r.plate, modelo: r.modelo, direccion: 'web_to_control', precio_anterior: currentPrice, precio_nuevo: webPrice, resultado: 'exitoso', detalle: 'Verificado en CONTROL' });
       }
     } else {
-      const precios = targets.map((r) => ({ patente: r.plate, precio: Number(r.controlPrice) }));
+      const precios = targets.map((r) => ({ patente: r.plate, precio_anterior: Number(r.webPrice), precio: Number(r.controlPrice) }));
       if (precios.some((p) => !Number.isFinite(p.precio) || p.precio <= 0)) {
         setError('Hay precios de CONTROL no válidos en la selección. Corrige y reintenta.');
         setSyncing(false);
@@ -303,15 +323,16 @@ export default function CarwinConnect({ vehicles, sales, onRefresh }: Props) {
       const body = await response.json().catch(() => null);
       if (!response.ok) {
         setError(body?.error ?? `La escritura hacia CARWIN.CL falló (${response.status}).`);
+        for (const r of targets) void logHistory({ patente: r.plate, modelo: r.modelo, direccion: 'control_to_web', precio_anterior: Number(r.webPrice), precio_nuevo: Number(r.controlPrice), resultado: 'fallido', detalle: body?.error ?? `HTTP ${response.status}` });
         setSyncing(false);
         return;
       }
       const results: { patente?: string; ok?: boolean; mensaje?: string }[] = Array.isArray(body?.resultados) ? body.resultados : [];
       for (const r of targets) {
         const per = results.find((x) => (x.patente ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '') === r.plate);
-        if (per && per.ok === false) { failed += 1; detail.push(`${r.plate}: ${per.mensaje ?? 'rechazado por CARWIN.CL.'}`); }
-        else if (per && per.ok === true) { updated += 1; detail.push(`${r.plate}: ${money((toControl ? r.controlPrice : r.webPrice) ?? 0)} → ${money((toControl ? r.webPrice : r.controlPrice) ?? 0)} (aplicado en WEB).`); }
-        else { updated += 1; detail.push(`${r.plate}: ${money(r.controlPrice ?? 0)} → ${money(r.webPrice ?? 0)} (enviado a WEB; sin confirmación por patente).`); }
+        if (per && per.ok === false) { failed += 1; detail.push(`${r.plate}: ${per.mensaje ?? 'rechazado por CARWIN.CL.'}`); void logHistory({ patente: r.plate, modelo: r.modelo, direccion: 'control_to_web', precio_anterior: Number(r.webPrice), precio_nuevo: Number(r.controlPrice), resultado: 'fallido', detalle: per.mensaje ?? 'rechazado por CARWIN.CL' }); }
+        else if (per && per.ok === true) { updated += 1; detail.push(`${r.plate}: ${money(r.webPrice ?? 0)} → ${money(r.controlPrice ?? 0)} (aplicado en WEB).`); void logHistory({ patente: r.plate, modelo: r.modelo, direccion: 'control_to_web', precio_anterior: Number(r.webPrice), precio_nuevo: Number(r.controlPrice), resultado: 'exitoso', detalle: 'Aplicado en WEB' }); }
+        else { failed += 1; detail.push(`${r.plate}: sin confirmación de CARWIN.CL; trata como fallido.`); void logHistory({ patente: r.plate, modelo: r.modelo, direccion: 'control_to_web', precio_anterior: Number(r.webPrice), precio_nuevo: Number(r.controlPrice), resultado: 'fallido', detalle: 'Sin confirmación por patente' }); }
       }
       await query();
     }
@@ -354,7 +375,7 @@ export default function CarwinConnect({ vehicles, sales, onRefresh }: Props) {
       <div style={{ background: 'linear-gradient(145deg,#0c2a4d,#081d3a)', border: '1px solid #2a9df4', borderRadius: 16, padding: 20, marginBottom: 14 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
           <div>
-            <p style={{ color: '#00E5FF', fontSize: 11, letterSpacing: 1.5, fontWeight: 700, margin: 0 }}>CARWIN CONNECT PRO 3.0 · SINCRONIZACIÓN BIDIRECCIONAL</p>
+            <p style={{ color: '#00E5FF', fontSize: 11, letterSpacing: 1.5, fontWeight: 700, margin: 0 }}>CARWIN CONNECT PRO 4.0 · SINCRONIZACIÓN BIDIRECCIONAL CON HISTORIAL</p>
             <h2 style={{ color: '#fff', margin: '4px 0 2px', fontSize: 22 }}>Conexión CONTROL ↔ CARWIN.CL</h2>
             <p style={{ color: '#9fb6cf', fontSize: 13, margin: 0 }}>
               {lastQuery ? `Última consulta exitosa: ${lastQuery}` : 'Compara inventarios por patente normalizada.'}
@@ -489,6 +510,76 @@ export default function CarwinConnect({ vehicles, sales, onRefresh }: Props) {
             <p style={{ color: '#9fb6cf', fontSize: 12, marginTop: 10 }}>
               Diferencia = precio CONTROL − precio WEB (referencia comercial). Los registros con patentes duplicadas, vacías o ambiguas quedan excluidos de cualquier propuesta. La sincronización actualiza solo sale_price de vehículos activos; no modifica costos, gastos, ventas, fotos ni CARWIN.CL.
             </p>
+
+            <div style={{ marginTop: 24, borderTop: '2px solid #2a4a72', paddingTop: 18 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <h3 style={{ color: '#D6AD54', margin: 0, fontSize: 17 }}>Historial de sincronizaciones</h3>
+                <button
+                  onClick={() => {
+                    const cell = (v: unknown) => { const raw = String(v ?? ''); const safe = typeof v === 'string' && /^[=+@\\-\\t\\r]/.test(raw) ? "'" + raw : raw; return '"' + safe.replace(/"/g, '""') + '"'; };
+                    const rows = history.filter((h) => historyFilter === 'all' || h.resultado === historyFilter).filter((h) => !historyQuery.trim() || `${h.patente} ${h.modelo} ${h.user_email}`.toLowerCase().includes(historyQuery.trim().toLowerCase()));
+                    const header = ['Fecha','Usuario','Patente','Modelo','Dirección','Precio anterior','Precio nuevo','Resultado','Detalle'];
+                    const data = rows.map((h) => [new Date(h.synced_at).toLocaleString('es-CL'), h.user_email, h.patente, h.modelo, h.direccion === 'web_to_control' ? 'WEB → CONTROL' : 'CONTROL → WEB', h.precio_anterior, h.precio_nuevo, h.resultado, h.detalle]);
+                    const blob = new Blob(['\\ufeff' + [header, ...data].map((row) => row.map(cell).join(';')).join('\\r\\n')], { type: 'text/csv;charset=utf-8;' });
+                    const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'CARWIN-historial-sync.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  }}
+                  disabled={!history.length}
+                  style={{ background: '#0757A6', color: '#fff', border: '1px solid #38B6FF', borderRadius: 8, padding: '7px 12px', fontWeight: 700, fontSize: 12, cursor: history.length ? 'pointer' : 'not-allowed' }}
+                >
+                  Exportar CSV
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                {([['all', 'Todas'], ['exitoso', 'Exitosas'], ['fallido', 'Fallidas'], ['parcial', 'Parciales']] as const).map(([key, label]) => (
+                  <button key={key} onClick={() => setHistoryFilter(key)} style={{
+                    background: historyFilter === key ? '#D6AD54' : '#0a2138', color: historyFilter === key ? '#061426' : '#9fb6cf',
+                    border: `1px solid ${historyFilter === key ? '#D6AD54' : '#2a4a72'}`, borderRadius: 999,
+                    padding: '5px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                  }}>{label}</button>
+                ))}
+                <input value={historyQuery} onChange={(e) => setHistoryQuery(e.target.value)} placeholder="Buscar patente, modelo o usuario..." style={{ flex: '1 1 200px', background: '#061426', border: '1px solid #6AA8E0', borderRadius: 8, color: '#fff', padding: '7px 10px', fontSize: 13 }} />
+              </div>
+              <div style={{ overflowX: 'auto', marginTop: 12 }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 }}>
+                  <thead>
+                    <tr style={{ color: '#D6AD54', fontSize: 12, textAlign: 'left' }}>
+                      <th style={{ padding: '7px 8px' }}>Fecha</th>
+                      <th style={{ padding: '7px 8px' }}>Usuario</th>
+                      <th style={{ padding: '7px 8px' }}>Patente</th>
+                      <th style={{ padding: '7px 8px' }}>Modelo</th>
+                      <th style={{ padding: '7px 8px' }}>Dirección</th>
+                      <th style={{ padding: '7px 8px', textAlign: 'right' }}>Anterior</th>
+                      <th style={{ padding: '7px 8px', textAlign: 'right' }}>Nuevo</th>
+                      <th style={{ padding: '7px 8px' }}>Resultado</th>
+                      <th style={{ padding: '7px 8px' }}>Detalle</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {history
+                      .filter((h) => historyFilter === 'all' || h.resultado === historyFilter)
+                      .filter((h) => !historyQuery.trim() || `${h.patente} ${h.modelo} ${h.user_email}`.toLowerCase().includes(historyQuery.trim().toLowerCase()))
+                      .map((h) => (
+                      <tr key={h.id} style={{ borderTop: '1px solid #1d3a5c', color: '#e8f0fa', fontSize: 13 }}>
+                        <td style={{ padding: '8px', whiteSpace: 'nowrap' }}>{new Date(h.synced_at).toLocaleString('es-CL')}</td>
+                        <td style={{ padding: '8px' }}>{h.user_email}</td>
+                        <td style={{ padding: '8px', fontWeight: 700 }}>{h.patente}</td>
+                        <td style={{ padding: '8px' }}>{h.modelo}</td>
+                        <td style={{ padding: '8px', whiteSpace: 'nowrap' }}>{h.direccion === 'web_to_control' ? 'WEB → CONTROL' : 'CONTROL → WEB'}</td>
+                        <td style={{ padding: '8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{money(h.precio_anterior)}</td>
+                        <td style={{ padding: '8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{money(h.precio_nuevo)}</td>
+                        <td style={{ padding: '8px', fontWeight: 700, color: h.resultado === 'exitoso' ? '#53efb2' : h.resultado === 'fallido' ? '#ff8795' : '#ffd45e' }}>
+                          {h.resultado.charAt(0).toUpperCase() + h.resultado.slice(1)}
+                        </td>
+                        <td style={{ padding: '8px', fontSize: 12, color: '#9fb6cf' }}>{h.detalle}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!history.filter((h) => historyFilter === 'all' || h.resultado === historyFilter).filter((h) => !historyQuery.trim() || `${h.patente} ${h.modelo} ${h.user_email}`.toLowerCase().includes(historyQuery.trim().toLowerCase())).length && (
+                  <p style={{ color: '#9fb6cf', fontSize: 13, padding: '10px 4px' }}>No hay sincronizaciones registradas para este filtro.</p>
+                )}
+              </div>
+            </div>
           </>
         )}
       </div>

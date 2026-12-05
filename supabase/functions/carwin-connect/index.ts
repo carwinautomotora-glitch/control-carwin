@@ -39,6 +39,13 @@ Deno.serve(async (req: Request) => {
 
     const url = new URL(req.url);
     const isWrite = req.method === "POST" && url.pathname.endsWith("/write-price");
+    const token = Deno.env.get("CARWIN_CONNECT_TOKEN");
+    if (!token) {
+      return new Response(
+        JSON.stringify({ error: "pending_secret", message: "Integración pendiente de configuración: falta el secreto CARWIN_CONNECT_TOKEN." }),
+        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
 
     if (isWrite) {
       const writeToken = Deno.env.get("CARWIN_CONNECT_WRITE_TOKEN");
@@ -51,37 +58,47 @@ Deno.serve(async (req: Request) => {
       const body = await req.json().catch(() => null);
       const items = Array.isArray(body?.precios) ? body.precios : [];
       const clean = items
-        .map((p: unknown) => p as { patente?: unknown; precio?: unknown })
-        .filter((p) => typeof p.patente === "string" && p.patente.trim() !== "" && typeof p.precio === "number" && Number.isFinite(p.precio) && p.precio > 0)
-        .map((p) => ({ patente: (p.patente as string).trim().toUpperCase(), precio: p.precio as number }));
+        .map((p: unknown) => p as { patente?: unknown; precio_anterior?: unknown; precio?: unknown })
+        .filter((p) => typeof p.patente === "string" && p.patente.trim() !== ""
+          && typeof p.precio === "number" && Number.isFinite(p.precio) && p.precio > 0)
+        .map((p) => ({
+          patente: (p.patente as string).trim().toUpperCase(),
+          precio_anterior: typeof p.precio_anterior === "number" && Number.isFinite(p.precio_anterior) ? p.precio_anterior : undefined,
+          precio: p.precio as number,
+        }));
       if (!clean.length) {
         return new Response(JSON.stringify({ error: "No hay cambios de precio válidos para enviar." }), {
           status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      const upstream = await fetch("https://carwin-web-v11.onrender.com/api/connect/v2/price", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${writeToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ precios: clean }),
-      });
-      const payload = await upstream.json().catch(() => null);
-      if (!upstream.ok) {
-        return new Response(
-          JSON.stringify({ error: payload?.message ?? payload?.error ?? `La API de CARWIN.CL rechazó la escritura (${upstream.status}).` }),
-          { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-        );
+      const resultados: { patente: string; ok: boolean; mensaje?: string }[] = [];
+      for (const item of clean) {
+        try {
+          const upstream = await fetch("https://carwin-web-v11.onrender.com/api/connect/v2/price", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "X-Carwin-Write-Token": writeToken,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(item),
+          });
+          const payload = await upstream.json().catch(() => null);
+          if (!upstream.ok || payload?.ok === false) {
+            resultados.push({ patente: item.patente, ok: false, mensaje: payload?.message ?? payload?.error ?? `La API de CARWIN.CL rechazó la escritura (${upstream.status}).` });
+          } else {
+            resultados.push({ patente: item.patente, ok: true });
+          }
+        } catch (_err) {
+          resultados.push({ patente: item.patente, ok: false, mensaje: "Error de red al contactar CARWIN.CL." });
+        }
       }
-      return new Response(JSON.stringify(payload ?? { ok: true }), {
+      const anyOk = resultados.some((r) => r.ok);
+      const allOk = resultados.every((r) => r.ok);
+      return new Response(JSON.stringify({ ok: anyOk, resultados, parcial: anyOk && !allOk }), {
+        status: allOk ? 200 : anyOk ? 207 : 502,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
-    }
-
-    const token = Deno.env.get("CARWIN_CONNECT_TOKEN");
-    if (!token) {
-      return new Response(
-        JSON.stringify({ error: "pending_secret", message: "Integración pendiente de configuración: falta el secreto CARWIN_CONNECT_TOKEN." }),
-        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-      );
     }
 
     const upstream = await fetch("https://carwin-web-v11.onrender.com/api/connect/v1/stock", {
