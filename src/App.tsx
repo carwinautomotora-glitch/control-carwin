@@ -1,6 +1,7 @@
 import CentroOperaciones from './components/CentroOperaciones';
 import CarwinConnect from './components/CarwinConnect';
 import CrmPro from './components/CrmPro';
+import DocumentosPro from './components/DocumentosPro';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
@@ -63,7 +64,7 @@ type MaintenanceType = 'brand' | 'private' | 'none';
 type ExpenseType = 'wash' | 'extra';
 type ExpenseAllocation = 'carwin' | 'customer' | 'shared';
 type PaymentMethod = 'cash' | 'bank_draft' | 'bank_transfer' | 'card' | 'trade_in';
-type View = 'dashboard' | 'inventory' | 'expenses' | 'calculators' | 'simulador' | 'reports' | 'sales' | 'finance' | 'connect' | 'crm';
+type View = 'dashboard' | 'inventory' | 'expenses' | 'calculators' | 'simulador' | 'reports' | 'sales' | 'finance' | 'connect' | 'crm' | 'documentos';
 
 interface Vehicle {
   photo_path?: string | null;
@@ -188,7 +189,7 @@ function upsertRow<T extends { id: string }>(items: T[], row: T): T[] {
 function App({ isAdmin = false }: { isAdmin?: boolean }) {
   const [view, setView] = useState<View>('dashboard');
   const [mobileMore, setMobileMore] = useState(false);
-  const navigate = (next: View) => { setMobileMore(false); setView(next); window.scrollTo({top:0}); };
+ const navigate = (next: View) => { if (next === 'documentos' && !isAdmin) return; setMobileMore(false); setView(next); window.scrollTo({top:0}); };
   const [selectedMonth, setSelectedMonth] = useState(() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`; });
   const monthPrefix = selectedMonth;
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
@@ -383,7 +384,7 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
 
       <main className="main-content">
         {error && <div className="error-banner"><AlertTriangle size={18} />{error}<button onClick={() => setError('')}><X size={17} /></button></div>}
-{view === 'dashboard' && <><Dashboard onNavigate={(section: string) => {   if (['dashboard', 'inventory', 'expenses', 'calculators', 'simulador', 'reports', 'sales', 'finance', 'connect', 'crm'].includes(section)) {     navigate(section as View);   } }} isAdmin={isAdmin} activeVehicles={activeVehicles} selectedMonth={selectedMonth} setSelectedMonth={setSelectedMonth} monthUtility={monthUtility} monthSalesTotal={monthSalesTotal} officeTotal={officeTotal} potentialProfit={potentialProfit} documentationAlerts={documentationAlerts} physicalAging={physicalAging} onSeeInventory={() => setView('inventory')} onSell={setSellingVehicle} onManageExpenses={setExpenseVehicle} vehicleExpenses={vehicleExpenses} vehicles={vehicles} sales={sales} officeExpenses={officeExpenses} salePayments={salePayments} dailyStayCost={settings.daily_stay_cost} /></>}
+{view === 'dashboard' && <><Dashboard onNavigate={(section: string) => {   if (['dashboard', 'inventory', 'expenses', 'calculators', 'simulador', 'reports', 'sales', 'finance', 'connect', 'crm','documentos'].includes(section)) {     navigate(section as View);   } }} isAdmin={isAdmin} activeVehicles={activeVehicles} selectedMonth={selectedMonth} setSelectedMonth={setSelectedMonth} monthUtility={monthUtility} monthSalesTotal={monthSalesTotal} officeTotal={officeTotal} potentialProfit={potentialProfit} documentationAlerts={documentationAlerts} physicalAging={physicalAging} onSeeInventory={() => setView('inventory')} onSell={setSellingVehicle} onManageExpenses={setExpenseVehicle} vehicleExpenses={vehicleExpenses} vehicles={vehicles} sales={sales} officeExpenses={officeExpenses} salePayments={salePayments} dailyStayCost={settings.daily_stay_cost} /></>}
         {view === 'sales' && <CommercialView key={view} finance={false} isAdmin={isAdmin} vehicles={vehicles} sales={sales} expenses={vehicleExpenses} payments={salePayments} dailyStayCost={settings.daily_stay_cost} onEdit={(v,s)=>{if(isAdmin){setEditingSale(s);setSellingVehicle(v);}}} onExpenses={setExpenseVehicle}/>}
         {view === 'finance' && <><section className="page-heading"><div><p className="eyebrow">CONTROL FINANCIERO</p><h2>Finanzas <span>y balance</span></h2><p className="muted">Situación contable, gastos y compromisos financieros.</p></div></section><BalanceResumen isAdmin={isAdmin}/></>}
         {view === 'reports' && <Reports vehicles={vehicles} sales={sales} vehicleExpenses={vehicleExpenses} salePayments={salePayments} officeExpenses={officeExpenses} monthPrefix={monthPrefix} dailyStayCost={settings.daily_stay_cost} />}
@@ -392,6 +393,7 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
         {view === 'connect' && <section className="page-heading"><div><p className="eyebrow">CONEXIÓN DE INVENTARIOS</p><h2>CARWIN <span>CONNECT</span></h2><p className="muted">Comparación en solo lectura entre CONTROL y la página web.</p></div></section>}
         {view === 'connect' && <CarwinConnect vehicles={vehicles} sales={sales} onRefresh={loadData} />}
         {view === 'crm' && <CrmPro />}
+        {view === 'documentos' && isAdmin && <DocumentosPro vehicles={vehicles} sales={sales} salePayments={salePayments} />}
         {view === 'calculators' && <Calculators settings={settings} />}
         {view === 'simulador' && <SimuladorCuotas ufValue={settings.uf_value} />}
       </main>
