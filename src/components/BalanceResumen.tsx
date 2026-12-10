@@ -465,33 +465,182 @@ function PendientesTab({ items, isAdmin, onUpdate }: {
 }
 
 function ImportarTab() {
-  const [picked, setPicked] = useState<Record<string, string>>({});
-  const files: { key: string; title: string; detail: string }[] = [
-    { key: 'eeff', title: 'Balance General EEFF', detail: 'Estado financiero oficial mensual del contador.' },
-    { key: 'analisis', title: 'Balance Análisis', detail: 'Detalle de cuentas y movimientos del período.' },
-  ];
-  return <div className="cfp-panel">
-    <div className="cfp-note gold"><FileSpreadsheet size={16} /><div><strong>Función pendiente de implementación.</strong><p>En esta etapa solo se prepara la interfaz. La lectura automática de los archivos del contador se habilitará en una próxima versión; ningún dato se importa todavía.</p></div></div>
-    <div className="cfp-import-grid">
-      {files.map((file) => (
-        <article className="cfp-import-card" key={file.key}>
+  type Balance = Awaited<ReturnType<typeof leerBalance>>;
+
+  const [eeff, setEeff] = useState<File | null>(null);
+  const [analisis, setAnalisis] = useState<File | null>(null);
+  const [preview, setPreview] = useState<Balance | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  async function procesar() {
+    if (!eeff || !analisis) return;
+
+    setLoading(true);
+    setError('');
+    setPreview(null);
+
+    try {
+      const [a, b] = await Promise.all([
+        leerBalance(eeff),
+        leerBalance(analisis),
+      ]);
+
+      const ordenar = (balance: Balance) =>
+        JSON.stringify(
+          [...balance.cuentas].sort((x, y) =>
+            x.account_code.localeCompare(y.account_code)
+          )
+        );
+
+      if (ordenar(a) !== ordenar(b)) {
+        throw new Error(
+          'Los balances contienen diferencias contables.'
+        );
+      }
+
+      setPreview(a);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'No fue posible leer los archivos.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="cfp-panel">
+      <div className="cfp-note gold">
+        <FileSpreadsheet size={20} />
+        <div>
+          <strong>CARWIN FINANZAS PRO 2.0</strong>
+          <p>
+            Importación automática de balances.
+            Vista previa sin guardar información.
+          </p>
+        </div>
+      </div>
+
+      <div className="cfp-import-grid">
+        <article className="cfp-import-card">
           <Upload size={26} />
-          <strong>{file.title}</strong>
-          <p>{file.detail}</p>
+          <strong>Balance General EEFF</strong>
+          <p>Estado financiero oficial del contador.</p>
           <label className="cfp-import-input">
-            <input type="file" accept=".xls,.xlsx,.csv" onChange={(event) => setPicked((s) => ({ ...s, [file.key]: event.target.files?.[0]?.name ?? '' }))} />
+            <input
+              type="file"
+              accept=".xlsx"
+              disabled={loading}
+              onChange={e => {
+                setEeff(e.target.files?.[0] ?? null);
+                setPreview(null);
+                setError('');
+              }}
+            />
             <span>Elegir archivo Excel</span>
           </label>
-          {picked[file.key]
-            ? <p className="cfp-import-status"><AlertTriangle size={13} /> Reconocido: {picked[file.key]}. El procesamiento automático está pendiente de implementación; aún no se importa nada.</p>
-            : <small>Ningún archivo seleccionado</small>}
+          <small>{eeff?.name ?? 'Sin archivo'}</small>
         </article>
-      ))}
-    </div>
-  </div>;
-}
 
-function EditableCell({ value, onSave, readOnly = false }: { value: number | null; onSave: (value: number) => void; readOnly?: boolean }) {
+        <article className="cfp-import-card">
+          <Upload size={26} />
+          <strong>Balance Análisis</strong>
+          <p>Detalle de cuentas del período.</p>
+          <label className="cfp-import-input">
+            <input
+              type="file"
+              accept=".xlsx"
+              disabled={loading}
+              onChange={e => {
+                setAnalisis(e.target.files?.[0] ?? null);
+                setPreview(null);
+                setError('');
+              }}
+            />
+            <span>Elegir archivo Excel</span>
+          </label>
+          <small>{analisis?.name ?? 'Sin archivo'}</small>
+        </article>
+      </div>
+
+      <button
+        className="primary-button"
+        disabled={!eeff || !analisis || loading}
+        onClick={() => void procesar()}
+        style={{ margin: '20px 0' }}
+      >
+        <FileSpreadsheet size={18} />
+        {loading ? 'Procesando...' : 'Analizar balances'}
+      </button>
+
+      {error && (
+        <div className="cfp-note" style={{ color: '#EF4444' }}>
+          <AlertTriangle size={20} />
+          <strong>{error}</strong>
+        </div>
+      )}
+
+      {preview && (
+        <div>
+          <div className="cfp-note" style={{ color: '#22C55E' }}>
+            <Check size={20} />
+            <strong>
+              Ambos balances coinciden.
+              {` ${preview.cuentas.length} cuentas detectadas.`}
+            </strong>
+          </div>
+
+          <h3>Vista previa contable</h3>
+
+          <div className="overflow-x-auto">
+            <table className="balance-edit-table">
+              <thead>
+                <tr>
+                  <th>Concepto</th>
+                  <th>Monto CLP</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[
+                  ['Banco Santander', preview.banco],
+                  ['Inventario vehículos', preview.inventario],
+                  ['Total activos', preview.activos],
+                  ['Total pasivos', preview.pasivos],
+                  ['Patrimonio', preview.patrimonio],
+                  ['Deuda con el socio', preview.deudaSocio],
+                  ['Ingresos acumulados', preview.ingresos],
+                  ['Costos y gastos acumulados', preview.gastos],
+                  ['Costo de venta', preview.costoVenta],
+                  ['Resultado acumulado', preview.resultado],
+                  ['Total Debe', preview.debe],
+                  ['Total Haber', preview.haber],
+                ].map(([label, value]) => (
+                  <tr key={String(label)}>
+                    <td>{label}</td>
+                    <td>
+                      <strong>{money(Number(value))}</strong>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="cfp-note gold">
+            <AlertTriangle size={18} />
+            <p>
+              Vista previa de prueba.
+              Ningún dato ha sido guardado en Supabase.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}function EditableCell({ value, onSave, readOnly = false }: { value: number | null; onSave: (value: number) => void; readOnly?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
 
