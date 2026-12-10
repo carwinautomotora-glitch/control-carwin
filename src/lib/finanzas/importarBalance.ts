@@ -113,7 +113,36 @@ const rows: Row[] = await readSheet(file, 'BALANCE');
 
   const headers = rows[encabezado].map(normalizar);
   const idx = (nombre: string) => headers.indexOf(nombre);
+const filaSumas = rows
+  .slice(encabezado + 1)
+  .find(row => normalizar(row[idx('CUENTA')]) === 'SUMAS');
 
+if (!filaSumas) {
+  throw new Error('No se encontró la fila Sumas del balance.');
+}
+
+const filasCuentas = rows
+  .slice(encabezado + 1)
+  .filter(row =>
+    /^\d{7}\s*-\s*(.+)$/.test(
+      String(row[idx('CUENTA')] ?? '').trim()
+    )
+  );
+
+for (const columna of columnas.slice(1)) {
+  const calculado = filasCuentas.reduce(
+    (total, row) => total + numero(row[idx(columna)]),
+    0
+  );
+
+  const oficial = numero(filaSumas[idx(columna)]);
+
+  if (Math.abs(calculado - oficial) > 0.01) {
+    throw new Error(
+      `Los totales del Excel no coinciden en ${columna}.`
+    );
+  }
+}
   const cuentas: CuentaContable[] = [];
   const codigos = new Set<string>();
 
