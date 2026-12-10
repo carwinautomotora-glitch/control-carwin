@@ -476,7 +476,7 @@ const [guardando, setGuardando] = useState(false);
 const [guardado, setGuardado] = useState(false);
 const [mensajeGuardado, setMensajeGuardado] = useState('');
 async function guardarBalance() {
-  if (!preview || guardando || guardado || loading) return;
+  if (!isAdmin || !preview || guardando || guardado || loading) return;
 
   setGuardando(true);
   setError('');
