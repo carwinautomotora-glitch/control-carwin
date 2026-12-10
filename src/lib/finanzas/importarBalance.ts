@@ -1,4 +1,4 @@
-import readXlsxFile from 'read-excel-file/browser';
+import { readSheet } from 'read-excel-file/browser';
 
 type Row = unknown[];
 
