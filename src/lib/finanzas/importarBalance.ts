@@ -1,7 +1,66 @@
 import { readSheet } from 'read-excel-file/browser';
 
 type Row = unknown[];
+async function detectarPeriodo(file: File): Promise<string> {
+  const meses = [
+    'enero', 'febrero', 'marzo', 'abril',
+    'mayo', 'junio', 'julio', 'agosto',
+    'septiembre', 'octubre', 'noviembre', 'diciembre',
+  ];
 
+  const hojas = [
+    'Balance activo $',
+    'Cta Cte R. Araya',
+  ];
+
+  const fechas = new Set<string>();
+
+  for (const hoja of hojas) {
+    let filas: Row[];
+
+    try {
+      filas = await readSheet(file, hoja);
+    } catch {
+      continue;
+    }
+
+    for (const fila of filas.slice(0, 12)) {
+      for (const celda of fila) {
+        if (typeof celda !== 'string') continue;
+
+        const texto = celda.toLowerCase();
+
+        const match = texto.match(
+          /(\d{1,2})\s+(?:de\s+)?(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\s+(?:(?:de|del)\s+)?(\d{4})/
+        );
+
+        if (!match) continue;
+
+        const dia = Number(match[1]);
+        const mes = meses.indexOf(match[2]) + 1;
+        const anio = Number(match[3]);
+
+        const ultimoDia = new Date(
+          Date.UTC(anio, mes, 0)
+        ).getUTCDate();
+
+        if (dia !== ultimoDia) continue;
+
+        fechas.add(
+          `${anio}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
+        );
+      }
+    }
+  }
+
+  if (fechas.size !== 1) {
+    throw new Error(
+      'No se pudo identificar un cierre contable único.'
+    );
+  }
+
+  return [...fechas][0];
+}
 const normalizar = (v: unknown) =>
   String(v ?? '')
     .normalize('NFD')
