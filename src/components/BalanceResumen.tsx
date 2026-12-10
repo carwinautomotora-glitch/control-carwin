@@ -503,7 +503,8 @@ async function guardarBalance() {
     setGuardado(true);
     setMensajeGuardado(
       `Balance guardado correctamente. ${data} cuentas registradas.`
-    );
+    ); 
+    await onSaved();
   } catch (err) {
     setError(
       (err as { message?: string })?.message ||
