@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { money } from '@/lib/format';
-
+import { leerBalance } from '@/lib/finanzas/importarBalance';
 type Month = { id: string; month_start: string; month_label: string; is_closed: boolean };
 type CategoryAmount = { id: string; month_start: string; category: string; amount: number };
 type Metric = { id: string; month_start: string; metric_key: string; amount: number };
