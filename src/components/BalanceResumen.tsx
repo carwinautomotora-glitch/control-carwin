@@ -484,7 +484,7 @@ async function guardarBalance() {
 
   try {
     const { data, error: dbError } = await supabase.rpc(
-      'carwin_importar_balance',
+'carwin_confirmar_balance',
       {
         p_fecha: preview.periodo,
         p_cuentas: preview.cuentas,
