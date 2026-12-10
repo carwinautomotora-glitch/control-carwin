@@ -103,12 +103,9 @@ export function BalanceResumen({ isAdmin = true }: { isAdmin?: boolean } = {}) {
     return { banco, vehiculos, totalActivos, totalPasivos, patrimonioNeto: totalActivos - totalPasivos, deudaSocio, acumulado };
   }, [cierreAccounts]);
 
-  const monthlyResult = (month: string): number | null => {
-    const income = metrics.find((m) => m.month_start === month && m.metric_key === 'total_income')?.amount ?? null;
-    const expense = metrics.find((m) => m.month_start === month && m.metric_key === 'total_expense')?.amount ?? null;
-    if (income === null || expense === null) return null;
-    return income - expense;
-  };
+ const monthlyResult = (_month: string): number | null => {
+  return null;
+};
 
   const saveMetric = async (key: string, value: number) => {
     if (!isAdmin) return;
