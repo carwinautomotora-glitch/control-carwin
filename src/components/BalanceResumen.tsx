@@ -104,7 +104,7 @@ export function BalanceResumen({ isAdmin = true }: { isAdmin?: boolean } = {}) {
     const banco = sumAsset(cierreAccounts.filter((a) => a.account_name.toLowerCase().includes('banco')));
     const vehiculos = cierreAccounts.find((a) => a.account_code === '1108001')?.asset ?? null;
     const totalActivos = sumAsset(cierreAccounts);
-    const totalPasivos = sumLiability(cierreAccounts.filter((a) => a.account_code.startsWith('2')));
+   const totalPasivos = sumLiability(cierreAccounts.filter((a) => !a.account_code.startsWith('3')));
     const deudaSocio = cierreAccounts.find((a) => a.account_code === '2106009')?.liability ?? null;
     const acumulado = cierreAccounts.reduce((acc, a) => acc + a.income - a.expense, 0);
     return { banco, vehiculos, totalActivos, totalPasivos, patrimonioNeto: totalActivos - totalPasivos, deudaSocio, acumulado };
