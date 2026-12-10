@@ -464,7 +464,7 @@ function PendientesTab({ items, isAdmin, onUpdate }: {
   </div>;
 }
 
-function ImportarTab() {
+function ImportarTab({ isAdmin }: { isAdmin: boolean }) {
   type Balance = Awaited<ReturnType<typeof leerBalance>>;
 
   const [eeff, setEeff] = useState<File | null>(null);
