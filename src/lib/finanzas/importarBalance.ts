@@ -170,7 +170,18 @@ const rows: Row[] = await readSheet(file, 'BALANCE');
 
   const ingresos = cuentas.reduce((s, c) => s + c.income, 0);
   const gastos = cuentas.reduce((s, c) => s + c.expense, 0);
+const patrimonioContable = cuentas
+  .filter(c => c.account_code.startsWith('3'))
+  .reduce((s, c) => s + c.liability, 0);
 
+const diferenciaContable =
+  activos - pasivos - patrimonioContable - (ingresos - gastos);
+
+if (Math.abs(diferenciaContable) > 0.01) {
+  throw new Error(
+    `La ecuación contable presenta una diferencia de $${diferenciaContable.toLocaleString('es-CL')}.`
+  );
+}
   const costoVenta = cuentas.find(
     c => c.account_code === '5101071'
   )?.expense ?? 0;
