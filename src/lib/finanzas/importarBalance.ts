@@ -94,7 +94,8 @@ export async function leerBalance(file: File) {
     throw new Error('El archivo supera los 10 MB.');
   }
 
-  const rows: Row[] = await readSheet(file, 'BALANCE');
+  const periodo = await detectarPeriodo(file);
+const rows: Row[] = await readSheet(file, 'BALANCE');
 
   const columnas = [
     'CUENTA', 'DEBE', 'HABER',
