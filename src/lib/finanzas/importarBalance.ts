@@ -177,6 +177,7 @@ const rows: Row[] = await readSheet(file, 'BALANCE');
 
   return {
     archivo: file.name,
+periodo,
     cuentas,
     debe,
     haber,
