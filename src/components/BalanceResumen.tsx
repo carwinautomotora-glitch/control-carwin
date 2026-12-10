@@ -507,7 +507,9 @@ async function guardarBalance() {
   }
 }
   async function procesar() {
-    if (!eeff || !analisis) return;
+if (!eeff || !analisis || guardando || loading) return;
+setGuardado(false);
+setMensajeGuardado('');
 
     setLoading(true);
     setError('');
