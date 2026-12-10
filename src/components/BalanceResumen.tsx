@@ -672,12 +672,37 @@ if (a.periodo !== b.periodo) {
           </div>
 
           <div className="cfp-note gold">
-            <AlertTriangle size={18} />
-            <p>
-              Vista previa de prueba.
-              Ningún dato ha sido guardado en Supabase.
-            </p>
-          </div>
+  <AlertTriangle size={18} />
+  <p>
+    {guardado
+      ? mensajeGuardado
+      : 'Balance analizado. Pendiente de guardado definitivo.'}
+  </p>
+</div>
+
+{isAdmin && !guardado && (
+  <button
+    type="button"
+    onClick={guardarBalance}
+    disabled={true}
+    style={{
+      background: '#00A650',
+      color: '#FFFFFF',
+      padding: '16px',
+      borderRadius: '10px',
+      border: 'none',
+      fontWeight: 700,
+      fontSize: '16px',
+      width: '100%',
+      marginTop: '16px',
+      cursor: 'not-allowed'
+    }}
+  >
+    {guardando
+      ? 'GUARDANDO BALANCE...'
+      : 'CONFIRMAR Y GUARDAR BALANCE'}
+  </button>
+)}
         </div>
       )}
     </div>
