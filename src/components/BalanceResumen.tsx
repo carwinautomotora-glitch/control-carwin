@@ -485,7 +485,11 @@ function ImportarTab() {
         leerBalance(eeff),
         leerBalance(analisis),
       ]);
-
+if (a.periodo !== b.periodo) {
+  throw new Error(
+    'Los archivos corresponden a períodos contables diferentes.'
+  );
+}
       const ordenar = (balance: Balance) =>
         JSON.stringify(
           [...balance.cuentas].sort((x, y) =>
