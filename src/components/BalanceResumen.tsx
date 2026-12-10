@@ -475,6 +475,37 @@ function ImportarTab() {
 const [guardando, setGuardando] = useState(false);
 const [guardado, setGuardado] = useState(false);
 const [mensajeGuardado, setMensajeGuardado] = useState('');
+async function guardarBalance() {
+  if (!preview || guardando || guardado || loading) return;
+
+  setGuardando(true);
+  setError('');
+  setMensajeGuardado('');
+
+  try {
+    const { data, error: dbError } = await supabase.rpc(
+      'carwin_importar_balance',
+      {
+        p_fecha: preview.periodo,
+        p_cuentas: preview.cuentas,
+      }
+    );
+
+    if (dbError) throw dbError;
+
+    setGuardado(true);
+    setMensajeGuardado(
+      `Balance guardado correctamente. ${data} cuentas registradas.`
+    );
+  } catch (err) {
+    setError(
+      (err as { message?: string })?.message ||
+      'No fue posible guardar el balance.'
+    );
+  } finally {
+    setGuardando(false);
+  }
+}
   async function procesar() {
     if (!eeff || !analisis) return;
 
