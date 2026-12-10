@@ -77,10 +77,17 @@ export function BalanceResumen({ isAdmin = true }: { isAdmin?: boolean } = {}) {
 
   useEffect(() => { void load(); }, [load]);
 
-  const cierreAsOf = useMemo(() => {
-    const asOfs = [...new Set(accounts.map((a) => a.as_of))].sort();
-    return asOfs[asOfs.length - 1] ?? null;
-  }, [accounts]);
+ const cierreAsOf = useMemo(() => {
+  const asOfs = [...new Set(
+    accounts
+      .filter((a) =>
+        a.as_of.slice(0, 7) === selectedMonth.slice(0, 7)
+      )
+      .map((a) => a.as_of)
+  )].sort();
+
+  return asOfs[asOfs.length - 1] ?? null;
+}, [accounts, selectedMonth]);
   const cierreAccounts = useMemo(() => accounts.filter((a) => a.as_of === cierreAsOf), [accounts, cierreAsOf]);
   const cierreMonth = cierreAsOf ? `${cierreAsOf.slice(0, 7)}-01` : null;
 
