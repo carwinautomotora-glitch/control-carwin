@@ -597,7 +597,10 @@ if (a.periodo !== b.periodo) {
             </strong>
           </div>
 
-          <h3>Vista previa contable</h3>
+<h3>
+  Vista previa contable — Cierre al{' '}
+  {preview.periodo.split('-').reverse().join('/')}
+</h3>
 
           <div className="overflow-x-auto">
             <table className="balance-edit-table">
