@@ -472,7 +472,9 @@ function ImportarTab() {
   const [preview, setPreview] = useState<Balance | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-
+const [guardando, setGuardando] = useState(false);
+const [guardado, setGuardado] = useState(false);
+const [mensajeGuardado, setMensajeGuardado] = useState('');
   async function procesar() {
     if (!eeff || !analisis) return;
 
