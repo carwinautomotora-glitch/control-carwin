@@ -196,7 +196,7 @@ export function BalanceResumen({ isAdmin = true }: { isAdmin?: boolean } = {}) {
     {tab === 'resultados' && <ResultadosTab noCierre={noCierre} accounts={cierreAccounts} monthlyResult={monthlyResult(selectedMonth)} acumulado={summary?.acumulado ?? null} metrics={currentMetrics} isAdmin={isAdmin} onSaveMetric={saveMetric} />}
     {tab === 'gastos' && <GastosTab months={months} categories={categories} currentCategories={currentCategories} isAdmin={isAdmin} onSaveCategory={saveCategoryForMonth} />}
     {tab === 'pendientes' && <PendientesTab items={currentPending} isAdmin={isAdmin} onUpdate={updatePending} />}
-{tab === 'importar' && <ImportarTab isAdmin={isAdmin} />}
+{tab === 'importar' && <ImportarTab isAdmin={isAdmin} onSaved={load} />}
 
     {toast && <div className={`cfp-toast ${toast.kind}`}>{toast.kind === 'ok' ? <Check size={16} /> : <AlertTriangle size={16} />}{toast.message}</div>}
   </section>;
