@@ -640,7 +640,9 @@ function ImportarTab() {
       )}
     </div>
   );
-}function EditableCell({ value, onSave, readOnly = false }: { value: number | null; onSave: (value: number) => void; readOnly?: boolean }) {
+}
+
+function EditableCell({ value, onSave, readOnly = false }: { value: number | null; onSave: (value: number) => void; readOnly?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
 
