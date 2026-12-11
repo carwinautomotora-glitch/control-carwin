@@ -239,3 +239,97 @@ periodo,
     )?.liability ?? 0,
   };
 }
+export async function leerResultadosMensuales(file: File) {
+  const filas: Row[] = await readSheet(file, 'EE RR x Mes $');
+
+  const meses: Record<string, string> = {
+    ENE: '01',
+    FEB: '02',
+    MAR: '03',
+    ABR: '04',
+    MAY: '05',
+    JUN: '06',
+    JUL: '07',
+    AGO: '08',
+    SEP: '09',
+    SEPT: '09',
+    OCT: '10',
+    NOV: '11',
+    DIC: '12',
+  };
+
+  function detectarMes(valor: unknown): string | null {
+    if (valor instanceof Date && !isNaN(valor.getTime())) {
+      return `${valor.getUTCFullYear()}-${String(
+        valor.getUTCMonth() + 1
+      ).padStart(2, '0')}-01`;
+    }
+
+    const texto = normalizar(valor);
+    const match = texto.match(/^([A-Z]+)[- /](\d{2}|\d{4})$/);
+
+    if (!match || !meses[match[1]]) return null;
+
+    const anio = match[2].length === 2
+      ? `20${match[2]}`
+      : match[2];
+
+    return `${anio}-${meses[match[1]]}-01`;
+  }
+
+  const encabezado = filas.findIndex(
+    fila => fila.filter(celda => detectarMes(celda)).length >= 1
+      && fila.some(celda => normalizar(celda) === 'TOTAL')
+  );
+
+  if (encabezado < 0) {
+    throw new Error('No se encontraron los meses del estado de resultados.');
+  }
+
+  const buscarFila = (nombre: string) => {
+    const fila = filas.slice(encabezado + 1).find(row =>
+      row.some(celda =>
+        normalizar(celda)
+          .replace(/^\s*-\s*/, '')
+          .replace(/\s+/g, ' ') === nombre
+      )
+    );
+
+    if (!fila) {
+      throw new Error(`No se encontró: ${nombre}`);
+    }
+
+    return fila;
+  };
+
+  const ventas = buscarFila('VENTAS');
+  const costo = buscarFila('COSTO');
+  const margen = buscarFila('MARGEN DE CONTRIBUCION');
+  const operacional = buscarFila('RESULTADO OPERACIONAL');
+  const neto = buscarFila('RESULTADO NETO');
+
+  const resultados = filas[encabezado].flatMap((celda, i) => {
+    const periodo = detectarMes(celda);
+
+    if (!periodo) return [];
+
+    if (typeof neto[i] !== 'number') {
+      throw new Error(`Resultado neto no disponible: ${periodo}`);
+    }
+
+    return [{
+      periodo,
+      ventas: numero(ventas[i]),
+      costoVenta: Math.abs(numero(costo[i])),
+      margen: numero(margen[i]),
+      resultadoOperacional: numero(operacional[i]),
+      resultadoNeto: numero(neto[i]),
+    }];
+  });
+
+  if (new Set(resultados.map(r => r.periodo)).size !== resultados.length) {
+    throw new Error('Existen meses duplicados.');
+  }
+
+  return resultados;
+}
