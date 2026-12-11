@@ -6,17 +6,17 @@ import {
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { money } from '@/lib/format';
-import { leerBalance } from '@/lib/finanzas/importarBalance';
+import { leerBalance, leerResultadosMensuales } from '@/lib/finanzas/importarBalance';
 type Month = { id: string; month_start: string; month_label: string; is_closed: boolean };
 type CategoryAmount = { id: string; month_start: string; category: string; amount: number };
 type Metric = { id: string; month_start: string; metric_key: string; amount: number };
 type PendingItem = { id: string; month_start: string; account_code: string | null; title: string; detail: string; amount: number; status: 'pending' | 'completed' };
 type Account = { id: string; as_of: string; account_code: string; account_name: string; asset: number; liability: number; expense: number; income: number };
-type TabKey = 'resumen' | 'balance' | 'resultados' | 'gastos' | 'pendientes' | 'importar';
+type TabKey = 'resumen' | 'balance' | 'resultados' | 'inversion' | 'gastos' | 'pendientes' | 'importar';
 type Toast = { kind: 'ok' | 'error'; message: string } | null;
 
 const CATEGORY_LABELS: Record<string, string> = { vehiculos: 'Vehículos', activo_fijo: 'Oficina y equipos', honorarios: 'Honorarios', comisiones: 'Comisiones', arriendos: 'Arriendos y estacionamiento', garantias: 'Garantías', tramites: 'Trámites y notaría', fondos_rendir: 'Fondos por rendir', proveedores: 'Proveedores', operacion: 'Operación', traspasos: 'Traspasos', depositos: 'Depósitos', capital: 'Capital (acciones)' };
-const METRIC_LABELS: Record<string, [string, string]> = { stock_value: ['Vehículos en stock', 'Valor de compra de los autos'], partner_debt: ['Deuda con el socio', 'Cuenta corriente pendiente'], total_expense: ['Gastos acumulados', 'Según el balance al cierre'], total_income: ['Ventas registradas', 'Hasta el cierre cargado'] };
+const METRIC_LABELS: Record<string, [string, string]> = { stock_value: ['Vehículos en stock', 'Valor de compra de los autos'], partner_debt: ['Deuda con el socio', 'Cuenta corriente pendiente'], total_expense: ['Gastos acumulados', 'Según el balance al cierre'], total_income: ['Ingresos acumulados', 'Hasta el cierre cargado'] };
 const asNumber = (value: string) => Number(value.replace(/\./g, '').replace(',', '.')) || 0;
 const nextMonth = (value: string) => { const date = new Date(`${value}T12:00:00`); date.setMonth(date.getMonth() + 1); return date.toISOString().slice(0, 10); };
 
@@ -24,6 +24,7 @@ const TABS: { key: TabKey; label: string; color: string; icon: typeof PieChart }
   { key: 'resumen', label: 'Resumen', color: '#00B0FF', icon: PieChart },
   { key: 'balance', label: 'Balance', color: '#9C6ADE', icon: Scale },
   { key: 'resultados', label: 'Resultados', color: '#22C55E', icon: TrendingUp },
+  { key: 'inversion', label: 'Inversión', color: '#D4AF37', icon: Wallet },
   { key: 'gastos', label: 'Gastos', color: '#F97316', icon: Landmark },
   { key: 'pendientes', label: 'Pendientes', color: '#EF4444', icon: ListChecks },
   { key: 'importar', label: 'Importar Excel', color: '#D4AF37', icon: FileSpreadsheet },
@@ -41,6 +42,14 @@ export function BalanceResumen({ isAdmin = true }: { isAdmin?: boolean } = {}) {
   const [selectedMonth, setSelectedMonth] = useState('');
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [toast, setToast] = useState<Toast>(null);
+  const [monthlyResults, setMonthlyResults] = useState<{
+  month_start: string;
+  ventas: number;
+  costo_venta: number;
+  margen: number;
+  resultado_operacional: number;
+  resultado_neto: number;
+}[]>([]);
 
   const notify = useCallback((kind: 'ok' | 'error', message: string) => {
     setToast({ kind, message });
@@ -48,16 +57,36 @@ export function BalanceResumen({ isAdmin = true }: { isAdmin?: boolean } = {}) {
   }, []);
 
   const load = useCallback(async () => {
-    const [monthResult, accountResult, categoryResult, metricResult, pendingResult] = await Promise.all([
+    const [monthResult, accountResult, categoryResult, metricResult, pendingResult, monthlyResultData] = await Promise.all([
       supabase.from('carwin_balance_months').select('id, month_start, month_label, is_closed').order('month_start'),
       supabase.from('carwin_balance_accounts').select('id, as_of, account_code, account_name, asset, liability, expense, income').order('as_of').order('account_code'),
       supabase.from('carwin_balance_category_amounts').select('id, month_start, category, amount').order('month_start'),
       supabase.from('carwin_balance_metrics').select('id, month_start, metric_key, amount').order('month_start'),
       supabase.from('carwin_balance_pending_items').select('id, month_start, account_code, title, detail, amount, status').order('updated_at', { ascending: false }),
-    ]);
-    if (monthResult.error || accountResult.error || categoryResult.error || metricResult.error || pendingResult.error) { setStatus('error'); return; }
+  supabase.from('carwin_balance_monthly_results').select('month_start, ventas, costo_venta, margen, resultado_operacional, resultado_neto').order('month_start'),  ]);
+if (
+  monthResult.error ||
+  accountResult.error ||
+  categoryResult.error ||
+  metricResult.error ||
+  pendingResult.error ||
+  monthlyResultData.error
+) {
+  setStatus('error');
+  return;
+}
     const loadedMonths = (monthResult.data ?? []) as Month[];
     setMonths(loadedMonths);
+    setMonthlyResults(
+  (monthlyResultData.data ?? []).map(row => ({
+    month_start: row.month_start,
+    ventas: Number(row.ventas),
+    costo_venta: Number(row.costo_venta),
+    margen: Number(row.margen),
+    resultado_operacional: Number(row.resultado_operacional),
+    resultado_neto: Number(row.resultado_neto),
+  }))
+);
     setAccounts(((accountResult.data ?? []) as Account[]).map((row) => ({ ...row, asset: Number(row.asset), liability: Number(row.liability), expense: Number(row.expense), income: Number(row.income) })));
     setCategories((categoryResult.data ?? []).map((row) => ({ ...row, amount: Number(row.amount) })) as CategoryAmount[]);
     setMetrics((metricResult.data ?? []).map((row) => ({ ...row, amount: Number(row.amount) })) as Metric[]);
@@ -110,9 +139,12 @@ export function BalanceResumen({ isAdmin = true }: { isAdmin?: boolean } = {}) {
     return { banco, vehiculos, totalActivos, totalPasivos, patrimonioNeto: totalActivos - totalPasivos, deudaSocio, acumulado };
   }, [cierreAccounts]);
 
- const monthlyResult = (_month: string): number | null => {
-  return null;
+ const monthlyResult = (month: string): number | null => {
+  return monthlyResults.find(
+    row => row.month_start === month
+  )?.resultado_neto ?? null;
 };
+ 
 
   const saveMetric = async (key: string, value: number) => {
     if (!isAdmin) return;
@@ -169,8 +201,8 @@ export function BalanceResumen({ isAdmin = true }: { isAdmin?: boolean } = {}) {
       <div className="cfp-toolbar-left">
         <Wallet size={20} />
         <div>
-          <strong>CARWIN FINANZAS PRO 1.0</strong>
-          <small>{cierreAsOf ? `Último cierre disponible: ${new Date(`${cierreAsOf}T12:00:00`).toLocaleDateString('es-CL', { day: 'numeric', month: 'long', year: 'numeric' })}` : 'Sin cierres contables cargados'}</small>
+          <strong>CARWIN FINANZAS PRO 2.0</strong>
+          <small>{cierreAsOf ? `Cierre del período: ${new Date(`${cierreAsOf}T12:00:00`).toLocaleDateString('es-CL', { day: 'numeric', month: 'long', year: 'numeric' })}` : 'Sin cierres contables cargados'}</small>
         </div>
       </div>
       <label className="cfp-month">
@@ -193,7 +225,27 @@ export function BalanceResumen({ isAdmin = true }: { isAdmin?: boolean } = {}) {
 
     {tab === 'resumen' && <ResumenTab summary={summary} noCierre={noCierre} cierreMonth={cierreMonth} selectedMonth={selectedMonth} monthlyResult={monthlyResult(selectedMonth)} metricPartnerDebt={metricValue('partner_debt')} accounts={cierreAccounts} categories={currentCategories} />}
     {tab === 'balance' && <BalanceTab summary={summary} noCierre={noCierre} accounts={cierreAccounts} />}
-    {tab === 'resultados' && <ResultadosTab noCierre={noCierre} accounts={cierreAccounts} monthlyResult={monthlyResult(selectedMonth)} acumulado={summary?.acumulado ?? null} metrics={currentMetrics} isAdmin={isAdmin} onSaveMetric={saveMetric} />}
+{tab === 'resultados' && (
+  <ResultadosTab
+    noCierre={noCierre}
+    accounts={cierreAccounts}
+    monthlyResult={monthlyResult(selectedMonth)}
+    acumulado={summary?.acumulado ?? null}
+    metrics={currentMetrics}
+    isAdmin={isAdmin}
+    onSaveMetric={saveMetric}
+    datosMes={monthlyResults.find(
+      row => row.month_start === selectedMonth
+    )}
+  />
+)}
+    {tab === 'inversion' && (
+  <InversionTab
+    summary={summary}
+    accounts={cierreAccounts}
+    cierreAsOf={cierreAsOf}
+  />
+)}
     {tab === 'gastos' && <GastosTab months={months} categories={categories} currentCategories={currentCategories} isAdmin={isAdmin} onSaveCategory={saveCategoryForMonth} />}
     {tab === 'pendientes' && <PendientesTab items={currentPending} isAdmin={isAdmin} onUpdate={updatePending} />}
 {tab === 'importar' && <ImportarTab isAdmin={isAdmin} onSaved={load} />}
@@ -253,7 +305,7 @@ function ResumenTab({ summary, noCierre, cierreMonth, selectedMonth, monthlyResu
       <StatCard label="Saldo bancario al cierre" detail={isCierre ? 'Cuentas bancarias al último cierre' : 'Requiere cierre contable del mes'} value={isCierre ? summary?.banco ?? null : null} accent="#00B0FF" icon={Banknote} />
       <StatCard label="Capital invertido en vehículos" detail={isCierre ? 'Cuenta Vehículos al cierre' : 'Requiere cierre contable del mes'} value={isCierre ? summary?.vehiculos ?? null : null} accent="#38BDF8" icon={CarFront} />
       <StatCard label="Total activos" detail="Todo lo que la empresa posee" value={isCierre ? summary?.totalActivos ?? null : null} accent="#22C55E" icon={ArrowUpRight} />
-      <StatCard label="Total pasivos" detail="Cuentas 2 del balance oficial" value={isCierre ? summary?.totalPasivos ?? null : null} accent="#EF4444" icon={ArrowDownRight} invert />
+      <StatCard label="Total pasivos" detail="Obligaciones al cierre, sin patrimonio" value={isCierre ? summary?.totalPasivos ?? null : null} accent="#EF4444" icon={ArrowDownRight} invert />
       <StatCard label="Patrimonio neto" detail="Activos menos pasivos" value={isCierre ? summary?.patrimonioNeto ?? null : null} accent="#9C6ADE" icon={Scale} />
       <StatCard label="Deuda con el socio" detail={isCierre ? 'Cuenta corriente del socio' : 'Sin información del mes seleccionado'} value={isCierre ? summary?.deudaSocio ?? null : metricPartnerDebt} accent="#F97316" icon={Wallet} />
       <StatCard label="Resultado mensual" detail={monthlyResult === null ? 'Pendiente de cierre' : 'Ingresos menos gastos del mes'} value={monthlyResult} accent="#FACC15" icon={TrendingUp} />
@@ -270,7 +322,7 @@ function ResumenTab({ summary, noCierre, cierreMonth, selectedMonth, monthlyResu
           : <NoInfo text="Pendiente de cierre" />}
       </section>
       <section className="cfp-chart-card">
-        <h4><TrendingUp size={16} /> Distribución de gastos del mes</h4>
+        <h4><TrendingUp size={16} /> Movimientos de cuenta del socio</h4>
         {gastoTotal > 0
           ? categories.filter((c) => c.amount !== 0).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).map((c) => (
             <BarRow key={c.id} label={CATEGORY_LABELS[c.category] ?? c.category} value={c.amount} total={gastoTotal} color="#F97316" />
@@ -282,6 +334,215 @@ function ResumenTab({ summary, noCierre, cierreMonth, selectedMonth, monthlyResu
 }
 
 type SummaryShape = { banco: number | null; vehiculos: number | null; totalActivos: number; totalPasivos: number; patrimonioNeto: number; deudaSocio: number | null; acumulado: number };
+
+
+function InversionTab({ summary, accounts, cierreAsOf }: {
+  summary: SummaryShape | null;
+  accounts: Account[];
+  cierreAsOf: string | null;
+}) {
+  if (!summary || !cierreAsOf) {
+    return (
+      <div className="cfp-panel">
+        <div className="cfp-note">
+          <AlertTriangle size={20} />
+          No existe cierre contable para el mes seleccionado.
+        </div>
+      </div>
+    );
+  }
+
+  const capital = accounts.find(
+    a => a.account_code === '3101001'
+  )?.liability ?? null;
+
+  const banco = summary.banco ?? 0;
+  const vehiculos = summary.vehiculos ?? 0;
+  const total = summary.totalActivos;
+  const otros = total - banco - vehiculos;
+
+  const distribucion = [
+    { label: 'Inventario de vehículos', value: vehiculos, color: '#0055FF' },
+    { label: 'Saldo bancario', value: banco, color: '#00C853' },
+    { label: 'Otros activos', value: otros, color: '#94A3B8' },
+  ];
+
+  const graficoValido = total > 0 &&
+    summary.banco !== null &&
+    summary.vehiculos !== null &&
+    distribucion.every(d => d.value >= 0);
+
+  const p1 = graficoValido ? vehiculos / total * 100 : 0;
+  const p2 = graficoValido ? p1 + banco / total * 100 : 0;
+
+  return (
+    <div className="cfp-panel">
+      <section className="cfp-chart-card"
+        style={{ border: '1px solid #D4AF37', padding: 20 }}>
+        <div style={{ color: '#D4AF37', fontSize: 21, fontWeight: 800 }}>
+          CARWIN | CONTROL DE INVERSIÓN
+        </div>
+        <div style={{ color: '#00B0FF', fontSize: 14 }}>
+          INFORME EJECUTIVO PARA DIRECTORIO
+        </div>
+        <small className="cfp-muted">
+          Cierre al {new Date(`${cierreAsOf}T12:00:00`).toLocaleDateString('es-CL')}
+        </small>
+      </section>
+
+      <div className="cfp-grid-4">
+        <StatCard
+          label="Deuda con el socio"
+          detail="Saldo pendiente de cuenta corriente"
+          value={summary.deudaSocio}
+          accent="#D4AF37"
+          icon={Wallet}
+        />
+        <StatCard
+          label="Capital social"
+          detail="Capital registrado contablemente"
+          value={capital}
+          accent="#D4AF37"
+          icon={Landmark}
+        />
+        <StatCard
+          label="Inventario de vehículos"
+          detail="Recursos registrados en stock"
+          value={summary.vehiculos}
+          accent="#00B0FF"
+          icon={CarFront}
+        />
+        <StatCard
+          label="Saldo bancario"
+          detail="Disponibilidad bancaria al cierre"
+          value={summary.banco}
+          accent="#00C853"
+          icon={Banknote}
+        />
+        <StatCard
+          label="Total activos"
+          detail="Activos registrados al cierre"
+          value={total}
+          accent="#00B0FF"
+          icon={PieChart}
+        />
+        <StatCard
+          label="Resultado acumulado"
+          detail="Resultado contable histórico"
+          value={summary.acumulado}
+          accent="#EF4444"
+          icon={TrendingUp}
+        />
+        <StatCard
+          label="Aportes históricos"
+          detail="Pendiente de verificar movimientos"
+          value={null}
+          accent="#D4AF37"
+          icon={ArrowUpRight}
+        />
+        <StatCard
+          label="Devoluciones al socio"
+          detail="Pendiente de conciliación"
+          value={null}
+          accent="#F97316"
+          icon={ArrowDownRight}
+        />
+      </div>
+
+      <section className="cfp-chart-card">
+        <h4 style={{ color: '#00B0FF', fontSize: 17 }}>
+          <PieChart size={22} />
+          DISTRIBUCIÓN DE LOS ACTIVOS
+        </h4>
+
+        {graficoValido ? (
+          <div style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 30,
+            padding: '20px 0'
+          }}>
+            <div style={{
+              width: 220,
+              height: 220,
+              borderRadius: '50%',
+              background: `conic-gradient(
+                #0055FF 0% ${p1}%,
+                #00C853 ${p1}% ${p2}%,
+                #94A3B8 ${p2}% 100%
+              )`,
+              display: 'grid',
+              placeItems: 'center'
+            }}>
+              <div style={{
+                width: 158,
+                height: 158,
+                borderRadius: '50%',
+                background: '#141E2E',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}>
+                <small style={{ color: '#D4AF37' }}>
+                  TOTAL ACTIVOS
+                </small>
+                <strong style={{ fontSize: 19 }}>
+                  {money(total)}
+                </strong>
+              </div>
+            </div>
+
+            <div style={{ flex: '1 1 230px', display: 'grid', gap: 20 }}>
+              {distribucion.map(d => (
+                <div key={d.label}>
+                  <div style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                    color: d.color,
+                    fontWeight: 700,
+                    fontSize: 15
+                  }}>
+                    <span>{d.label}</span>
+                    <span>{(d.value / total * 100).toFixed(1)}%</span>
+                  </div>
+                  <strong style={{ fontSize: 21 }}>
+                    {money(d.value)}
+                  </strong>
+                  <div className="cfp-bar-track">
+                    <i style={{
+                      width: `${d.value / total * 100}%`,
+                      background: d.color
+                    }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <NoInfo text="Distribución no disponible para este cierre" />
+        )}
+      </section>
+
+      <div className="cfp-note gold">
+        <AlertTriangle size={20} />
+        <div>
+          <strong>CONTROL Y TRANSPARENCIA FINANCIERA</strong>
+          <p>
+            La deuda con el socio corresponde al saldo contable
+            pendiente, no al total histórico de sus aportes.
+            Los aportes y devoluciones requieren conciliación
+            de la cuenta corriente del socio.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function BalanceTab({ summary, noCierre, accounts }: { summary: SummaryShape | null; noCierre: boolean; accounts: Account[] }) {
   const [open, setOpen] = useState<Record<string, boolean>>({ activos: true });
@@ -320,9 +581,21 @@ function BalanceTab({ summary, noCierre, accounts }: { summary: SummaryShape | n
 }
 
 
-function ResultadosTab({ noCierre, accounts, monthlyResult, acumulado, metrics, isAdmin, onSaveMetric }: {
-  noCierre: boolean; accounts: Account[]; monthlyResult: number | null; acumulado: number | null;
-  metrics: Metric[]; isAdmin: boolean; onSaveMetric: (key: string, value: number) => Promise<void>;
+function ResultadosTab({ noCierre, accounts, monthlyResult, acumulado, metrics, isAdmin, onSaveMetric, datosMes }: {
+  noCierre: boolean;
+  accounts: Account[];
+  monthlyResult: number | null;
+  acumulado: number | null;
+  metrics: Metric[];
+  isAdmin: boolean;
+  onSaveMetric: (key: string, value: number) => Promise<void>;
+  datosMes?: {
+    ventas: number;
+    costo_venta: number;
+    margen: number;
+    resultado_operacional: number;
+    resultado_neto: number;
+  };
 }) {
   const ingresos = accounts.filter((a) => a.account_code.startsWith('4'));
   const gastos51 = accounts.filter((a) => a.account_code.startsWith('51'));
@@ -334,16 +607,60 @@ function ResultadosTab({ noCierre, accounts, monthlyResult, acumulado, metrics, 
 
   return <div className="cfp-panel">
     <div className="cfp-grid-4">
-      <StatCard label="Ingresos" detail={hasIngresos ? 'Ventas según balance de cierre' : 'Pendiente de cierre'} value={hasIngresos ? totalIngresos : metricOf('total_income')} accent="#22C55E" icon={ArrowUpRight} />
-      <StatCard label="Costos de venta" detail="Sin cuentas de costo registradas en el cierre" value={null} accent="#FACC15" icon={CarFront} />
-      <StatCard label="Margen comercial" detail="Requiere costos de venta cargados" value={null} accent="#00B0FF" icon={TrendingUp} />
-      <StatCard label="Gastos del período" detail={hasIngresos ? 'Cuentas 5 del balance de cierre' : 'Pendiente de cierre'} value={hasIngresos ? totalGastos : metricOf('total_expense')} accent="#F97316" icon={ArrowDownRight} invert />
-      <StatCard label="Resultado neto del mes" detail={monthlyResult === null ? 'Pendiente de cierre' : 'Ingresos menos gastos del mes'} value={monthlyResult} accent="#EF4444" icon={BookOpenCheck} />
-      <StatCard label="Resultado acumulado" detail="Histórico según balance de cierre" value={hasIngresos ? acumulado : null} accent="#D4AF37" icon={Scale} />
+<StatCard
+  label="Ventas del mes"
+  detail="Ventas según estado de resultados mensual"
+  value={datosMes?.ventas ?? null}
+  accent="#22C55E"
+  icon={ArrowUpRight}
+/>
+
+<StatCard
+  label="Costo de venta"
+  detail="Costo de vehículos vendidos en el mes"
+  value={datosMes?.costo_venta ?? null}
+  accent="#FACC15"
+  icon={CarFront}
+/>
+
+<StatCard
+  label="Margen comercial"
+  detail={datosMes && datosMes.ventas > 0
+    ? `Margen: ${(datosMes.margen / datosMes.ventas * 100).toFixed(2)}%`
+    : 'Ventas menos costo de venta'}
+  value={datosMes?.margen ?? null}
+  accent="#00B0FF"
+  icon={TrendingUp}
+/>
+
+<StatCard
+  label="Resultado operacional"
+  detail="Resultado de la operación mensual"
+  value={datosMes?.resultado_operacional ?? null}
+  accent="#22C55E"
+  icon={ArrowUpRight}
+/>
+
+<StatCard
+  label="Resultado neto del mes"
+  detail="Resultado final según informe contable"
+  value={monthlyResult}
+  accent={monthlyResult !== null && monthlyResult < 0
+    ? '#EF4444' : '#22C55E'}
+  icon={BookOpenCheck}
+/>
+
+<StatCard
+  label="Resultado acumulado"
+  detail="Histórico según balance de cierre"
+  value={hasIngresos ? acumulado : null}
+  accent="#D4AF37"
+  icon={Scale}
+/>
     </div>
 
     {isAdmin && <section className="cfp-chart-card">
-      <h4><ListChecks size={16} /> Métricas del mes (edición administrador)</h4>
+      <h4><ListChecks size={16} /> Indicadores al cierre (edición administrador))</h4>
       <div className="cfp-metric-edit">
         {Object.entries(METRIC_LABELS).map(([key, [label, detail]]) => (
           <EditableCell
@@ -360,7 +677,7 @@ function ResultadosTab({ noCierre, accounts, monthlyResult, acumulado, metrics, 
     </section>}
 
     {hasIngresos && !noCierre && <section className="cfp-chart-card">
-      <h4><Landmark size={16} /> Detalle de gastos por tipo</h4>
+      <h4><Landmark size={16} /> Detalle de gastos acumulados por tipo</h4>
       <ul className="cfp-accounts">
         {[...gastos51, ...gastos52].filter((a) => a.expense !== 0).map((a) => (
           <li key={a.id}><span><code>{a.account_code}</code> {a.account_name}</span><strong>{money(a.expense)}</strong></li>
@@ -482,6 +799,8 @@ function ImportarTab({ isAdmin, onSaved }: {
 const [guardando, setGuardando] = useState(false);
 const [guardado, setGuardado] = useState(false);
 const [mensajeGuardado, setMensajeGuardado] = useState('');
+  const [resultadosMensuales, setResultadosMensuales] =
+  useState<Awaited<ReturnType<typeof leerResultadosMensuales>>>([]);
 async function guardarBalance() {
   if (!isAdmin || !preview || guardando || guardado || loading) return;
 
@@ -490,13 +809,14 @@ async function guardarBalance() {
   setMensajeGuardado('');
 
   try {
-    const { data, error: dbError } = await supabase.rpc(
-'carwin_confirmar_balance',
-      {
-        p_fecha: preview.periodo,
-        p_cuentas: preview.cuentas,
-      }
-    );
+   const { data, error: dbError } = await supabase.rpc(
+  'carwin_confirmar_balance_completo',
+  {
+    p_fecha: preview.periodo,
+    p_cuentas: preview.cuentas,
+    p_resultados: resultadosMensuales,
+  }
+);
 
     if (dbError) throw dbError;
 
@@ -546,7 +866,18 @@ if (a.periodo !== b.periodo) {
         );
       }
 
-      setPreview(a);
+ const resultados = (await leerResultadosMensuales(eeff))
+  .filter(r => r.periodo <= `${a.periodo.slice(0, 7)}-01`);
+
+if (!resultados.some(r =>
+  r.periodo === `${a.periodo.slice(0, 7)}-01`
+)) {
+  throw new Error('No se encontró el resultado del mes de cierre.');
+}
+
+setResultadosMensuales(resultados);
+
+setPreview(a);
     } catch (err) {
       setError(
         err instanceof Error
@@ -692,7 +1023,7 @@ if (a.periodo !== b.periodo) {
   <button
     type="button"
     onClick={guardarBalance}
-    disabled={true}
+  disabled={guardando || !preview}
     style={{
       background: '#00A650',
       color: '#FFFFFF',
@@ -703,7 +1034,7 @@ if (a.periodo !== b.periodo) {
       fontSize: '16px',
       width: '100%',
       marginTop: '16px',
-      cursor: 'not-allowed'
+     cursor: guardando ? 'not-allowed' : 'pointer'
     }}
   >
     {guardando
@@ -753,7 +1084,7 @@ const cfpStyles = `
 .cfp-month select { background:transparent; border:none; color:#E8EEF7; font-size:14px; outline:none; }
 .cfp-month select option { background:#141E2E; }
 .cfp-add-month { background:#00B0FF; color:#05080F; border:none; border-radius:10px; padding:9px 14px; font-weight:600; cursor:pointer; }
-.cfp-tabs { display:grid; grid-template-columns:repeat(6,1fr); gap:8px; }
+.cfp-tabs { display:grid; grid-template-columns:repeat(7,1fr); gap:8px; }
 .cfp-tabs button { display:flex; flex-direction:column; align-items:center; gap:6px; padding:12px 6px; border-radius:12px; border:1px solid #26344B; background:#141E2E; color:#8FA3BF; cursor:pointer; font-size:12px; font-weight:600; transition:transform .15s ease, border-color .15s ease, color .15s ease; }
 .cfp-tabs button svg { width:26px; height:26px; color:var(--tab-color); }
 .cfp-tabs button:hover { transform:translateY(-2px); color:#E8EEF7; }
