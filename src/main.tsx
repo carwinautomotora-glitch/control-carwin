@@ -5,6 +5,7 @@ import App from './App.tsx';
 import Login from './components/Login';
 import { supabase } from './lib/supabase';
 import './index.css';
+import './extra.css';
 
 function CarwinAccess() {
   const [session, setSession] = useState<Session | null>(null);
