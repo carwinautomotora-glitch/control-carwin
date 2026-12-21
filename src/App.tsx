@@ -1,3 +1,5 @@
+import {VehiclePhoto,miniatura,Preview} from './Foto'
+import {BrandFields,Identity,Specs} from './StockPro'
 import CentroOperaciones from './components/CentroOperaciones';
 import CarwinConnect from './components/CarwinConnect';
 import CrmPro from './components/CrmPro';
@@ -66,7 +68,7 @@ type ExpenseAllocation = 'carwin' | 'customer' | 'shared';
 type PaymentMethod = 'cash' | 'bank_draft' | 'bank_transfer' | 'card' | 'trade_in';
 type View = 'dashboard' | 'inventory' | 'expenses' | 'calculators' | 'simulador' | 'reports' | 'sales' | 'finance' | 'connect' | 'crm' | 'documentos';
 
-interface Vehicle {
+interface Vehicle { thumb_path?:string|null; movements?:{at:string;status:string}[]; rev?:number; selection?:any;
   photo_path?: string | null;
   id: string;
   model: string;
@@ -84,7 +86,7 @@ interface Vehicle {
   soap_expiry: string | null;
   inspection_expiry: string | null;
   entered_at: string;
-  status: 'active' | 'sold' | 'removed';
+  status: 'active' | 'sold' | 'removed' | 'reserved';
 }
 
 interface VehicleExpense {
@@ -116,7 +118,7 @@ transfer_cost?: number | null;
   charged_expense_ids: string[];
   final_transfer_amount: number;
   parking_charged: boolean;
-  status: 'completed' | 'cancelled';
+  status: 'completed' | 'cancelled'; cancelled_at?:string; cancelled_by?:string; cancel_reason?:string;
   folio: string;
   buyer_name: string;
   buyer_rut: string;
@@ -127,7 +129,7 @@ transfer_cost?: number | null;
   document_version: number;
 }
 
-interface SalePayment {
+interface SalePayment { regularized_at?:string; regularized_by?:string; regularization_reason?:string;
   id: string;
   sale_id: string;
   payment_date: string;
@@ -196,7 +198,8 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
   const [vehicleExpenses, setVehicleExpenses] = useState<VehicleExpense[]>([]);
   const [officeExpenses, setOfficeExpenses] = useState<OfficeExpense[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
-  const [salePayments, setSalePayments] = useState<SalePayment[]>([]);
+  const [allPayments, setSalePayments] = useState<SalePayment[]>([]);
+  const salePayments=allPayments.filter(p=>!p.regularized_at);
   const [settings, setSettings] = useState<CarwinSettings>({ daily_stay_cost: DEFAULT_DAILY_STAY_COST, card_fee_rate: 1.8, transfer_tax_rate: 1.5, transfer_fixed_cost: 130000, uf_value: DEFAULT_UF_VALUE });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -210,21 +213,30 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
   const [expenseVehicle, setExpenseVehicle] = useState<Vehicle | null>(null);
   const [showSettings, setShowSettings] = useState(false);
 
+  const epoch=useRef(0);
+  const [offline,setOffline]=useState(!navigator.onLine);
   const loadData = async () => {
-    setLoading(true);
+    const currentRequest=++epoch.current;
+    if(!navigator.onLine){setOffline(true);setLoading(false);return}
+    const abort=AbortSignal.timeout(18000);
     const results = await Promise.all([
-      supabase.from('carwin_vehicles').select('*').order('created_at'),
-      supabase.from('carwin_vehicle_expenses').select('*').order('expense_date'),
-      supabase.from('carwin_office_expenses').select('*').order('expense_date', { ascending: false }),
-      supabase.from('carwin_sales').select('*').order('sold_at', { ascending: false }),
-      supabase.from('carwin_sale_payments').select('*').order('payment_date', { ascending: false }),
-      supabase.from('carwin_settings').select('*').maybeSingle(),
+      supabase.from('carwin_vehicles').select('*').order('created_at').abortSignal(abort),
+      supabase.from('carwin_vehicle_expenses').select('*').order('expense_date').abortSignal(abort),
+      supabase.from('carwin_office_expenses').select('*').order('expense_date', { ascending: false }).abortSignal(abort),
+      supabase.from('carwin_sales').select('*').order('sold_at', { ascending: false }).abortSignal(abort),
+      supabase.from('carwin_sale_payments').select('*').order('payment_date', { ascending: false }).abortSignal(abort),
+      supabase.from('carwin_settings').select('*').abortSignal(abort).maybeSingle(),
     ]);
+    if(currentRequest!==epoch.current)return;
     const [vehicleResult, vehicleExpenseResult, officeResult, salesResult, paymentResult, settingsResult] = results;
     const firstError = vehicleResult.error ?? vehicleExpenseResult.error ?? officeResult.error ?? salesResult.error ?? paymentResult.error ?? settingsResult.error;
-    if (firstError) setError('No pudimos cargar los datos. Revisa la conexión e inténtalo de nuevo.');
+    setOffline(!!firstError);
+    if(firstError){setLoading(false);return}
     else {
-      setVehicles((vehicleResult.data ?? []) as Vehicle[]);
+      setVehicles(current=>{
+ const byId=new Map(current.map(v=>[v.id,v]));
+ return ((vehicleResult.data ?? []) as Vehicle[]).map(v=>{const prev=byId.get(v.id);return prev && (prev.rev??0)>(v.rev??0)?prev:v});
+});
       setVehicleExpenses((vehicleExpenseResult.data ?? []) as VehicleExpense[]);
       setOfficeExpenses((officeResult.data ?? []) as OfficeExpense[]);
       setSales((salesResult.data ?? []) as Sale[]);
@@ -234,40 +246,47 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
     setLoading(false);
   };
 
-  useEffect(() => { void loadData(); }, []);
+  useEffect(()=>{
+    let stopped=false, timer=0;
+    const sync=()=>{if(!stopped && navigator.onLine)void loadData()};
+    const visibleSync=()=>{if(!document.hidden)sync()};
+    window.addEventListener('stock-confirm',sync);
+    const schedule=()=>{if(stopped)return;window.clearTimeout(timer);timer=window.setTimeout(sync,200)};
+    const lost=()=>{epoch.current++;setOffline(true);setLoading(false)};
+    window.addEventListener('offline',lost);
+    window.addEventListener('online',sync);
+    window.addEventListener('focus',schedule);
+    document.addEventListener('visibilitychange',visibleSync);
+    const channel=supabase.channel('control-stock07');
+    for(const table of ['carwin_vehicles','carwin_vehicle_expenses','carwin_office_expenses','carwin_sales','carwin_sale_payments']){
+      channel.on('postgres_changes',{event:'*',schema:'public',table},schedule);
+    }
+    channel.subscribe(state=>{if(state==='SUBSCRIBED'||state==='CHANNEL_ERROR'||state==='TIMED_OUT')schedule()});
+    const periodic=window.setInterval(visibleSync,120000);
+    sync();
+    return ()=>{stopped=true;window.removeEventListener('stock-confirm',sync);epoch.current++;window.clearTimeout(timer);window.clearInterval(periodic);
+      window.removeEventListener('offline',lost);window.removeEventListener('online',sync);window.removeEventListener('focus',schedule);
+      document.removeEventListener('visibilitychange',visibleSync);void supabase.removeChannel(channel)};
+  },[]);
+  useEffect(()=>{if(!offline)return;const retry=window.setInterval(()=>{if(navigator.onLine&&!document.hidden)void loadData()},20000);return()=>window.clearInterval(retry)},[offline]);
 
-  useEffect(() => {
-    const channel = supabase
-      .channel('carwin-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'carwin_vehicles' }, (payload) => {
-        if (payload.eventType === 'INSERT') setVehicles((items) => upsertRow(items, payload.new as Vehicle));
-        else if (payload.eventType === 'UPDATE') setVehicles((items) => items.map((item) => item.id === (payload.new as Vehicle).id ? payload.new as Vehicle : item));
-        else if (payload.eventType === 'DELETE') setVehicles((items) => items.filter((item) => item.id !== (payload.old as Vehicle).id));
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'carwin_vehicle_expenses' }, (payload) => {
-        if (payload.eventType === 'INSERT') setVehicleExpenses((items) => upsertRow(items, payload.new as VehicleExpense));
-        else if (payload.eventType === 'UPDATE') setVehicleExpenses((items) => items.map((item) => item.id === (payload.new as VehicleExpense).id ? payload.new as VehicleExpense : item));
-        else if (payload.eventType === 'DELETE') setVehicleExpenses((items) => items.filter((item) => item.id !== (payload.old as VehicleExpense).id));
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'carwin_office_expenses' }, (payload) => {
-        if (payload.eventType === 'INSERT') setOfficeExpenses((items) => upsertRow(items, payload.new as OfficeExpense));
-        else if (payload.eventType === 'UPDATE') setOfficeExpenses((items) => items.map((item) => item.id === (payload.new as OfficeExpense).id ? payload.new as OfficeExpense : item));
-        else if (payload.eventType === 'DELETE') setOfficeExpenses((items) => items.filter((item) => item.id !== (payload.old as OfficeExpense).id));
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'carwin_sales' }, (payload) => {
-        if (payload.eventType === 'INSERT') setSales((items) => upsertRow(items, payload.new as Sale));
-        else if (payload.eventType === 'UPDATE') setSales((items) => items.map((item) => item.id === (payload.new as Sale).id ? payload.new as Sale : item));
-        else if (payload.eventType === 'DELETE') setSales((items) => items.filter((item) => item.id !== (payload.old as Sale).id));
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'carwin_sale_payments' }, (payload) => {
-        if (payload.eventType === 'INSERT') setSalePayments((items) => upsertRow(items, payload.new as SalePayment));
-        else if (payload.eventType === 'UPDATE') setSalePayments((items) => items.map((item) => item.id === (payload.new as SalePayment).id ? payload.new as SalePayment : item));
-        else if (payload.eventType === 'DELETE') setSalePayments((items) => items.filter((item) => item.id !== (payload.old as SalePayment).id));
-      })
-      .subscribe();
-    return () => { void supabase.removeChannel(channel); };
-  }, []);
-
+  useEffect(()=>{
+    if(!['inventory','sales','dashboard','crm'].includes(view))return;
+    let ended=false,busy=false;
+    const known=new Map(vehicles.map(v=>[v.id,v.rev]));
+    const watchRevision=async()=>{
+      if(ended||busy||!navigator.onLine||document.hidden)return;
+      busy=true;
+      try{
+        const r=await supabase.from('carwin_vehicles').select('id,rev').abortSignal(AbortSignal.timeout(9000));
+        if(ended)return;
+        if(r.error||!r.data){setOffline(true);return}
+        if(r.data.length!==known.size||r.data.some(v=>known.get(v.id)!==v.rev))await loadData();
+      }finally{busy=false}
+    };
+    const ticker=window.setInterval(watchRevision,10000);
+    return()=>{ended=true;window.clearInterval(ticker)}
+  },[vehicles,view]);
   const activeVehicles = vehicles.filter((v) => v.status === 'active');
   const monthSales = sales.filter((s) => s.sold_at.startsWith(monthPrefix) && s.status !== 'cancelled');
   const monthSalesTotal = monthSales.reduce((sum, sale) => {
@@ -283,26 +302,28 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
 
   const saveVehicle = async (data: Omit<Vehicle, 'id' | 'status'>, id?: string, photo?: File | null, removePhoto = false) => {
     if (!isAdmin) throw new Error("Acceso de solo lectura");
-    const oldPath = id ? vehicles.find(v => v.id === id)?.photo_path : null;
-    let newPath: string | undefined;
+    
+    let newPath: string | undefined,thumbPath:string|undefined
+    
+    const bucket=supabase.storage.from('carwin-vehicle-photos');
     if (photo) {
       const ext = ({'image/jpeg':'jpg','image/png':'png','image/webp':'webp'} as Record<string,string>)[photo.type];
       if (!ext || photo.size > 5 * 1024 * 1024) throw new Error('Usa JPG, PNG o WebP de hasta 5 MB');
       newPath = `${crypto.randomUUID()}.${ext}`;
+      const preview=await miniatura(photo)
+      thumbPath=crypto.randomUUID()+'.webp'
       const upload = await supabase.storage.from('carwin-vehicle-photos').upload(newPath, photo, { contentType: photo.type });
       if (upload.error) throw upload.error;
+      const small=await bucket.upload(thumbPath,preview)
+      if(small.error){await bucket.remove([newPath]);throw small.error}
     }
-    const payload = { ...data, plate: data.plate.toUpperCase(), ...(newPath ? {photo_path:newPath} : removePhoto ? {photo_path:null} : {}) };
+    const {movements: _history, ...editable}=data; const payload = { ...editable, plate: data.plate.toUpperCase(), ...(newPath ? {photo_path:newPath,thumb_path:thumbPath} : removePhoto ? {photo_path:null,thumb_path:null} : {}) };
     const result = id
       ? await supabase.from('carwin_vehicles').update(payload).eq('id', id).select().maybeSingle()
       : await supabase.from('carwin_vehicles').insert(payload).select().maybeSingle();
     if (result.error || !result.data) {
-      if (newPath) await supabase.storage.from('carwin-vehicle-photos').remove([newPath]);
+      // Conservar archivos ante respuesta incierta. Conciliar objetos sin referencia fuera del flujo.
       throw result.error ?? new Error('No se pudo guardar');
-    }
-    if (oldPath && (newPath || removePhoto)) {
-      const cleanup = await supabase.storage.from('carwin-vehicle-photos').remove([oldPath]);
-      if (cleanup.error) setError('Vehículo guardado; no se pudo eliminar la fotografía anterior.');
     }
     if (id) setVehicles((items) => items.map((item) => item.id === id ? result.data as Vehicle : item));
     else setVehicles((items) => upsertRow(items, result.data as Vehicle));
@@ -312,10 +333,10 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
 
   const removeVehicle = async (vehicle: Vehicle) => {
     if (!isAdmin) throw new Error("Acceso de solo lectura");
-    if (!window.confirm(`¿Retirar ${vehicle.model} del stock?`)) return;
-    const result = await supabase.from('carwin_vehicles').update({ status: 'removed' }).eq('id', vehicle.id);
+    if (!window.confirm(`¿Eliminar ${vehicle.model} del stock?\nPasará a Retirados y conservará su ficha e historial.`)) return;
+    const result = await supabase.from('carwin_vehicles').update({ status: 'removed',rev:vehicle.rev }).eq('id', vehicle.id);
     if (result.error) setError('No se pudo retirar el vehículo.');
-    else setVehicles((items) => items.filter((item) => item.id !== vehicle.id));
+    else await loadData();
   };
 
   const addOfficeExpense = async (description: string, amount: number, date: string) => {
@@ -356,10 +377,11 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
 
   const deleteSalePayment = async (id: string) => {
     if (!isAdmin) throw new Error("Acceso de solo lectura");
-    if (!window.confirm('¿Eliminar este pago?')) return;
-    const result = await supabase.from('carwin_sale_payments').delete().eq('id', id).select('id').maybeSingle();
-    if (result.error || !result.data) { setError('No se pudo eliminar el pago.'); return; }
-    setSalePayments((items) => items.filter((item) => item.id !== id));
+    const reason=window.prompt('Solo si el pago ya se regularizó fuera del sistema. Indica motivo y referencia del comprobante. Esta acción conserva el registro y lo excluye de los totales. No transfiere dinero.')?.trim();
+    if (!reason || reason.length>500 || !window.confirm('¿Confirmas la regularización de este pago?')) return;
+    const result=await supabase.from('carwin_sale_payments').update({regularization_reason:reason}).eq('id',id).select('id').single();
+    if(result.error || !result.data){window.alert('Pago sin cambios. Revisa la venta y los permisos.');return;}
+    await loadData();
   };
 
   return (
@@ -383,16 +405,31 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
       </header>
 
       <main className="main-content">
+        {offline && <div className="error-banner" role="status">Sin sincronizar · Revisa la conexión antes de operar.</div>}
         {error && <div className="error-banner"><AlertTriangle size={18} />{error}<button onClick={() => setError('')}><X size={17} /></button></div>}
 {view === 'dashboard' && <><Dashboard onNavigate={(section: string) => {   if (['dashboard', 'inventory', 'expenses', 'calculators', 'simulador', 'reports', 'sales', 'finance', 'connect', 'crm','documentos'].includes(section)) {     navigate(section as View);   } }} isAdmin={isAdmin} activeVehicles={activeVehicles} selectedMonth={selectedMonth} setSelectedMonth={setSelectedMonth} monthUtility={monthUtility} monthSalesTotal={monthSalesTotal} officeTotal={officeTotal} potentialProfit={potentialProfit} documentationAlerts={documentationAlerts} physicalAging={physicalAging} onSeeInventory={() => setView('inventory')} onSell={setSellingVehicle} onManageExpenses={setExpenseVehicle} vehicleExpenses={vehicleExpenses} vehicles={vehicles} sales={sales} officeExpenses={officeExpenses} salePayments={salePayments} dailyStayCost={settings.daily_stay_cost} /></>}
         {view === 'sales' && <CommercialView key={view} finance={false} isAdmin={isAdmin} vehicles={vehicles} sales={sales} expenses={vehicleExpenses} payments={salePayments} dailyStayCost={settings.daily_stay_cost} onEdit={(v,s)=>{if(isAdmin){setEditingSale(s);setSellingVehicle(v);}}} onExpenses={setExpenseVehicle}/>}
-        {view === 'finance' && <><section className="page-heading"><div><p className="eyebrow">CONTROL FINANCIERO</p><h2>Finanzas <span>y balance</span></h2><p className="muted">Situación contable, gastos y compromisos financieros.</p></div></section><BalanceResumen isAdmin={isAdmin}/></>}
+        {view==='sales' && <details className="summary-card" style={{overflowWrap:'anywhere'}}><summary>Historial de anulaciones y regularizaciones</summary>
+ {sales.filter(s=>s.status==='cancelled'||allPayments.some(p=>p.sale_id===s.id&&p.regularized_at)).map(s=><article key={s.id}><strong>{s.folio} · {vehicles.find(v=>v.id===s.vehicle_id)?.plate}</strong>
+ {s.status==='cancelled'&&<p>Anulada · {s.cancelled_at?new Date(s.cancelled_at).toLocaleString('es-CL'):'Histórica'} · {s.cancelled_by} · {s.cancel_reason}</p>}
+ {allPayments.filter(p=>p.sale_id===s.id).map(p=><p key={p.id}>Pago {p.payment_date} · $ {Number(p.amount).toLocaleString('es-CL')} · {p.method} · {p.regularized_at?'Regularizado '+new Date(p.regularized_at).toLocaleString('es-CL'):'Histórico'} · {p.regularized_by} · {p.regularization_reason}</p>)}</article>)}</details>}
+ {view === 'finance' && <><section className="page-heading"><div><p className="eyebrow">CONTROL FINANCIERO</p><h2>Finanzas <span>y balance</span></h2><p className="muted">Situación contable, gastos y compromisos financieros.</p></div></section><BalanceResumen isAdmin={isAdmin}/></>}
         {view === 'reports' && <Reports vehicles={vehicles} sales={sales} vehicleExpenses={vehicleExpenses} salePayments={salePayments} officeExpenses={officeExpenses} monthPrefix={monthPrefix} dailyStayCost={settings.daily_stay_cost} />}
-        {view === 'inventory' && <Inventory onCalculators={()=>navigate('calculators')} onSimulator={()=>navigate('simulador')} isAdmin={isAdmin} vehicles={vehicles} sales={sales} vehicleExpenses={vehicleExpenses} search={search} setSearch={setSearch} onAdd={() => { setEditingVehicle(null); setShowVehicleForm(true); }} onEdit={(v) => { setEditingVehicle(null); setEditingVehicle(v); setShowVehicleForm(true); }} onDelete={removeVehicle} onSell={(v) => { setEditingSale(null); setSellingVehicle(v); }} onEditSale={(v, sale) => { setEditingSale(sale); setSellingVehicle(v); }} onRestoreSale={async (v, sale) => { const saleResult = await supabase.from('carwin_sales').update({ status: 'cancelled' }).eq('id', sale.id); const vehicleResult = await supabase.from('carwin_vehicles').update({ status: 'active' }).eq('id', v.id); if (saleResult.error || vehicleResult.error) { setError('No se pudo devolver el auto a activos.'); return; } void loadData(); }} onManageExpenses={setExpenseVehicle} />}
+        {view === 'inventory' && <Inventory onCalculators={()=>navigate('calculators')} onSimulator={()=>navigate('simulador')} isAdmin={isAdmin} vehicles={vehicles} sales={sales} vehicleExpenses={vehicleExpenses} search={search} setSearch={setSearch} onAdd={() => { setEditingVehicle(null); setShowVehicleForm(true); }} onEdit={(v) => { setEditingVehicle(null); setEditingVehicle(v); setShowVehicleForm(true); }} onDelete={removeVehicle} onSell={(v) => { setEditingSale(null); setSellingVehicle(v); }} onEditSale={(v, sale) => { setEditingSale(sale); setSellingVehicle(v); }} onRestoreSale={async (_v,sale)=>{
+ if(!isAdmin)return;
+ if(salePayments.some(p=>p.sale_id===sale.id)){window.alert('Hay pagos pendientes. Revisa la venta y regulariza cada pago antes de anular.');return;}
+ const reason=window.prompt('Motivo de anulación de '+sale.folio+' (obligatorio, máximo 500 caracteres)')?.trim();
+ if(!reason)return;
+ if(reason.length>500){window.alert('Máximo 500 caracteres');return;}
+ if(!window.confirm('¿Anular '+sale.folio+' y devolver el vehículo a Disponibles?'))return;
+ const r=await supabase.from('carwin_sales').update({status:'cancelled',cancel_reason:reason}).eq('id',sale.id).eq('status','completed').eq('document_version',sale.document_version).select('id').single();
+ if(r.error||!r.data)window.alert('No se pudo anular. Revisa pagos, permisos y cambios recientes.');
+ await loadData();
+ }} onManageExpenses={setExpenseVehicle} />}
         {view === 'expenses' && <OfficeExpenses isAdmin={isAdmin} expenses={officeExpenses} monthPrefix={monthPrefix} onAdd={() => setShowOfficeForm(true)} onDelete={async (id) => { if (!isAdmin || !window.confirm('¿Eliminar este gasto?')) return; const result = await supabase.from('carwin_office_expenses').delete().eq('id', id).select('id').maybeSingle(); if (result.error || !result.data) { setError('No se pudo eliminar el gasto.'); return; } setOfficeExpenses((items) => items.filter((item) => item.id !== id)); }} />}
         {view === 'connect' && <section className="page-heading"><div><p className="eyebrow">CONEXIÓN DE INVENTARIOS</p><h2>CARWIN <span>CONNECT</span></h2><p className="muted">Comparación en solo lectura entre CONTROL y la página web.</p></div></section>}
         {view === 'connect' && <CarwinConnect vehicles={vehicles} sales={sales} onRefresh={loadData} />}
-        {view === 'crm' && <CrmPro />}
+        {view === 'crm' && <CrmPro vehicles={vehicles} />}
         {view === 'documentos' && isAdmin && <DocumentosPro vehicles={vehicles} sales={sales} salePayments={salePayments} />}
         {view === 'calculators' && <Calculators settings={settings} />}
         {view === 'simulador' && <SimuladorCuotas ufValue={settings.uf_value} />}
@@ -426,10 +463,10 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
 
       {showInfo && <InfoModal onClose={() => setShowInfo(false)} />}
       {isAdmin && showSettings && <SettingsModal settings={settings} onClose={() => setShowSettings(false)} onSave={async (newSettings) => { const result = await supabase.from('carwin_settings').update({ daily_stay_cost: newSettings.daily_stay_cost, card_fee_rate: newSettings.card_fee_rate, transfer_tax_rate: newSettings.transfer_tax_rate, transfer_fixed_cost: newSettings.transfer_fixed_cost, uf_value: newSettings.uf_value }).eq('id', true); if (result.error) { setError('No se pudo guardar la configuración.'); return; } setSettings(newSettings); setShowSettings(false); }} />}
-      {isAdmin && showVehicleForm && <VehicleForm vehicle={editingVehicle} onClose={() => { setShowVehicleForm(false); setEditingVehicle(null); }} onSave={saveVehicle} />}
+      {isAdmin && showVehicleForm && <VehicleForm rows={vehicles} vehicle={editingVehicle} onClose={() => { setShowVehicleForm(false); setEditingVehicle(null); }} onSave={saveVehicle} />}
       {isAdmin && showOfficeForm && <OfficeExpenseForm onClose={() => setShowOfficeForm(false)} onSave={addOfficeExpense} />}
       {expenseVehicle && <VehicleExpenseModal isAdmin={isAdmin} vehicle={expenseVehicle} sale={sales.find(s => s.vehicle_id === expenseVehicle.id && s.status === 'completed')} onSaveStay={async (days) => { if (!isAdmin) throw new Error('Acceso de solo lectura'); const sale = sales.find(s => s.vehicle_id === expenseVehicle.id && s.status === 'completed'); if (!sale || sale.parking_charged) throw new Error('Corrige la estadía desde Editar venta.'); const existing = vehicleExpenses.find(e => e.vehicle_id === expenseVehicle.id && e.is_daily_stay); const payload = { description: `Estadía · ${days} días × ${money(settings.daily_stay_cost)}`, amount: days * settings.daily_stay_cost, expense_date: sale.sold_at }; const result = existing ? await supabase.from('carwin_vehicle_expenses').update(payload).eq('id', existing.id).select().single() : await supabase.from('carwin_vehicle_expenses').insert({ ...payload, vehicle_id: expenseVehicle.id, expense_type: 'extra', allocation: 'carwin', is_daily_stay: true }).select().single(); if (result.error || !result.data) throw new Error(result.error?.message ?? 'No se pudo guardar la estadía'); setVehicleExpenses(items => upsertRow(items, result.data as VehicleExpense)); }} expenses={vehicleExpenses.filter((e) => e.vehicle_id === expenseVehicle.id)} dailyStayCost={settings.daily_stay_cost} onClose={() => setExpenseVehicle(null)} onAdd={addVehicleExpense} onUpdate={updateVehicleExpense} onDelete={deleteVehicleExpense} />}
-{isAdmin && sellingVehicle && <SaleModal vehicle={sellingVehicle} sale={editingSale ?? undefined} dailyStayCost={settings.daily_stay_cost} monthPrefix={monthPrefix} payments={salePayments.filter((payment) => payment.sale_id === editingSale?.id)} onAddPayment={addSalePayment} onDeletePayment={deleteSalePayment} expenses={vehicleExpenses.filter((e) => e.vehicle_id === sellingVehicle.id)} onClose={() => { setSellingVehicle(null); setEditingSale(null); }} onAddExpense={addVehicleExpense} onSold={async (selectedExpenseIds, finalTransferAmount, realSalePrice, agreedPrice, buyer, soldAt, stayDaysOverride, transferMode, transferCost) => { const salePayload = { vehicle_id: sellingVehicle.id, sold_at: soldAt, real_sale_price: realSalePrice, agreed_price: agreedPrice, transfer_mode: transferMode || null, transfer_cost: transferMode === 'direct' ? null : transferCost, charged_expense_ids: selectedExpenseIds.filter((id) => id !== 'parking'), parking_charged: selectedExpenseIds.includes('parking'), final_transfer_amount: finalTransferAmount, document_version: editingSale ? editingSale.document_version + 1 : 1, buyer_name: buyer.buyer_name, buyer_rut: buyer.buyer_rut, buyer_address: buyer.buyer_address, buyer_phone: buyer.buyer_phone, delivery_date: buyer.delivery_date, terms: buyer.terms }; const saleResult = editingSale ? await supabase.from('carwin_sales').update(salePayload).eq('id', editingSale.id).select().maybeSingle() : await supabase.from('carwin_sales').insert(salePayload).select().maybeSingle(); const vehicleResult = editingSale ? { error: null } : await supabase.from('carwin_vehicles').update({ status: 'sold' }).eq('id', sellingVehicle.id); if (saleResult.error || !saleResult.data || vehicleResult.error) { setError('No se pudo guardar la liquidación. Inténtalo nuevamente.'); return; } const savedSale = saleResult.data as Sale; const stayDays = stayDaysOverride ?? daysBetweenDates(sellingVehicle.entered_at, soldAt); if (isPhysical(sellingVehicle.vehicle_type)) { const existingStay = vehicleExpenses.find((e) => e.vehicle_id === sellingVehicle.id && e.is_daily_stay); const stayDescription = `Estadía · ${stayDays} días × ${money(settings.daily_stay_cost)}`; const stayAmount = settings.daily_stay_cost * stayDays; if (existingStay) { await supabase.from('carwin_vehicle_expenses').update({ description: stayDescription, amount: stayAmount, expense_date: soldAt }).eq('id', existingStay.id); } else { await supabase.from('carwin_vehicle_expenses').insert({ vehicle_id: sellingVehicle.id, expense_type: 'extra', description: stayDescription, amount: stayAmount, allocation: 'carwin', is_daily_stay: true, expense_date: soldAt }); } } const historyResult = await supabase.from('carwin_sale_change_history').insert({ sale_id: savedSale.id, version: savedSale.document_version, change_type: editingSale ? 'updated' : 'created', snapshot: salePayload }); if (historyResult.error) { setError('La venta se guardó, pero no se pudo registrar su historial.'); return; } setSellingVehicle(null); setEditingSale(null); void loadData(); }} />}
+{isAdmin && sellingVehicle && <SaleModal vehicle={sellingVehicle} sale={editingSale ?? undefined} dailyStayCost={settings.daily_stay_cost} monthPrefix={monthPrefix} payments={salePayments.filter((payment) => payment.sale_id === editingSale?.id)} onAddPayment={addSalePayment} onDeletePayment={deleteSalePayment} expenses={vehicleExpenses.filter((e) => e.vehicle_id === sellingVehicle.id)} onClose={() => { setSellingVehicle(null); setEditingSale(null); }} onAddExpense={addVehicleExpense} onSold={async (selectedExpenseIds, finalTransferAmount, realSalePrice, agreedPrice, buyer, soldAt, stayDaysOverride, transferMode, transferCost) => { const salePayload = { stock_stay_days:isPhysical(sellingVehicle.vehicle_type)?(stayDaysOverride ?? daysBetweenDates(sellingVehicle.entered_at, soldAt)):null,vehicle_rev:sellingVehicle.rev,vehicle_id: sellingVehicle.id, sold_at: soldAt, real_sale_price: realSalePrice, agreed_price: agreedPrice, transfer_mode: transferMode || null, transfer_cost: transferMode === 'direct' ? null : transferCost, charged_expense_ids: selectedExpenseIds.filter((id) => id !== 'parking'), parking_charged: selectedExpenseIds.includes('parking'), final_transfer_amount: finalTransferAmount, document_version: editingSale ? editingSale.document_version + 1 : 1, buyer_name: buyer.buyer_name, buyer_rut: buyer.buyer_rut, buyer_address: buyer.buyer_address, buyer_phone: buyer.buyer_phone, delivery_date: buyer.delivery_date, terms: buyer.terms }; const saleResult = editingSale ? await supabase.from('carwin_sales').update(salePayload).eq('id', editingSale.id).select().maybeSingle() : await supabase.from('carwin_sales').insert(salePayload).select().maybeSingle();  if (saleResult.error || !saleResult.data) { alert('Revisa si el vehículo cambió en otro dispositivo. No se pudo guardar la liquidación.'); return; } setSellingVehicle(null); setEditingSale(null); void loadData(); }} />}
       {loading && <div className="loading-screen"><div className="loader-mark"><CarFront size={28} /></div><p>Cargando operación CARWIN...</p></div>}
     </div>
   );
@@ -512,12 +549,12 @@ function Dashboard({ onNavigate, isAdmin, activeVehicles, selectedMonth, setSele
 }
 
 function Inventory({ onCalculators, onSimulator, isAdmin, vehicles, sales, vehicleExpenses, search, setSearch, onAdd, onEdit, onDelete, onSell, onEditSale, onRestoreSale, onManageExpenses }: { onCalculators: () => void; onSimulator: () => void; isAdmin: boolean; vehicles: Vehicle[]; sales: Sale[]; vehicleExpenses: VehicleExpense[]; search: string; setSearch: (value: string) => void; onAdd: () => void; onEdit: (v: Vehicle) => void; onDelete: (v: Vehicle) => void; onSell: (v: Vehicle) => void; onEditSale: (v: Vehicle, sale: Sale) => void; onRestoreSale: (v: Vehicle, sale: Sale) => Promise<void>; onManageExpenses: (v: Vehicle) => void }) {
-  const [stockView, setStockView] = useState<'active' | 'sold'>('active');
+  const [stockView, setStockView] = useState<'active' | 'sold' | 'reserved' | 'removed'>('active');
   const [contractVehicle, setContractVehicle] = useState<Vehicle | null>(null);
   const active = vehicles.filter((v) => v.status === 'active');
   const sold = vehicles.filter((v) => v.status === 'sold');
-  const visibleVehicles = (stockView === 'active' ? active : sold).filter((v) => v.model.toLowerCase().includes(search.toLowerCase()) || v.plate.toLowerCase().includes(search.toLowerCase()));
-  return <><section className="page-heading"><div><p className="eyebrow">GESTIÓN DE INVENTARIO</p><h2>Stock <span>{stockView === 'active' ? 'activo' : 'vendido'}</span></h2><p className="muted">{stockView === 'active' ? `${active.length} vehículos disponibles` : `${sold.length} operaciones vendidas y editables`}</p></div>{isAdmin && <button className="primary-button" onClick={onAdd}><Plus size={20} /> Nuevo auto</button>}</section><div className="cw-stock-tools"><button onClick={onCalculators}><Calculator size={22}/> Calculadoras</button><button onClick={onSimulator}><Landmark size={22}/> Simular cuotas</button></div><div className="stock-tabs"><button className={stockView === 'active' ? 'active' : ''} onClick={() => setStockView('active')}>Activos <b>{active.length}</b></button><button className={stockView === 'sold' ? 'active' : ''} onClick={() => setStockView('sold')}>Vendidos <b>{sold.length}</b></button></div><div className="search-box"><Search size={19} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar modelo o patente..." /></div>{visibleVehicles.length ? <section className="inventory-grid">{visibleVehicles.map((v) => <InventoryCard isAdmin={isAdmin} key={v.id} vehicle={v} sale={sales.find((sale) => sale.vehicle_id === v.id && sale.status !== 'cancelled')} expenseTotal={calculateVehicleExpenseTotal(v, vehicleExpenses)} margin={calculateVehicleMargin(v, vehicleExpenses)} onEdit={() => onEdit(v)} onDelete={() => onDelete(v)} onSell={() => onSell(v)} onEditSale={(sale) => onEditSale(v, sale)} onRestoreSale={(sale) => void onRestoreSale(v, sale)} onManageExpenses={() => onManageExpenses(v)} onContract={() => setContractVehicle(v)} />)}</section> : <EmptyState text={stockView === 'sold' ? 'Aún no hay vehículos vendidos.' : 'No hay vehículos que coincidan con la búsqueda.'} />}{contractVehicle && <ConsignmentContractModal vehicle={contractVehicle} onClose={() => setContractVehicle(null)} />}</>;
+  const visibleVehicles = vehicles.filter(v=>v.status===stockView).filter((v) => v.model.toLowerCase().includes(search.toLowerCase()) || v.plate.toLowerCase().includes(search.toLowerCase()));
+  return <><section className="page-heading"><div><p className="eyebrow">GESTIÓN DE INVENTARIO</p><h2>Stock <span>{({active:'disponible',sold:'vendido',reserved:'reservado',removed:'retirado'})[stockView]}</span></h2><p className="muted">{stockView === 'active' ? `${active.length} vehículos disponibles` : visibleVehicles.length+" vehículos"}</p></div>{isAdmin && <button className="primary-button" onClick={onAdd}><Plus size={20} /> Nuevo auto</button>}</section><div className="cw-stock-tools"><button onClick={onCalculators}><Calculator size={22}/> Calculadoras</button><button onClick={onSimulator}><Landmark size={22}/> Simular cuotas</button></div><div className="stock-tabs stock05">{(['active','reserved','sold','removed'] as const).map((k,i)=><button key={k} aria-pressed={stockView===k} className={stockView===k?'active':''} onClick={()=>setStockView(k)}>{['Disponibles','Reservados','Vendidos','Retirados'][i]} <b>{vehicles.filter(v=>v.status===k).length}</b></button>)}</div><div className="search-box"><Search size={19} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar modelo o patente..." /></div>{visibleVehicles.length ? <section className="inventory-grid">{visibleVehicles.map((v) => <InventoryCard isAdmin={isAdmin} key={v.id} vehicle={v} sale={sales.find((sale) => sale.vehicle_id === v.id && sale.status !== 'cancelled')} expenseTotal={calculateVehicleExpenseTotal(v, vehicleExpenses)} margin={calculateVehicleMargin(v, vehicleExpenses)} onEdit={() => onEdit(v)} onDelete={() => onDelete(v)} onSell={() => onSell(v)} onEditSale={(sale) => onEditSale(v, sale)} onRestoreSale={(sale) => void onRestoreSale(v, sale)} onManageExpenses={() => onManageExpenses(v)} onContract={() => setContractVehicle(v)} />)}</section> : <EmptyState text={stockView === 'sold' ? 'Aún no hay vehículos vendidos.' : 'No hay vehículos que coincidan con la búsqueda.'} />}{contractVehicle && <ConsignmentContractModal vehicle={contractVehicle} onClose={() => setContractVehicle(null)} />}</>;
 }
 
 function OfficeExpenses({ isAdmin, expenses, monthPrefix, onAdd, onDelete }: { isAdmin: boolean; expenses: OfficeExpense[]; monthPrefix: string; onAdd: () => void; onDelete: (id: string) => void }) {
@@ -563,26 +600,21 @@ const filtered = expenses.filter((item) => item.expense_date.startsWith(showAllY
 <div className="expense-total"><div><span>Total {showAllYear ? `año ${selectedYear}` : monthName}</span><strong>{money(total)}</strong></div><div className="expense-total-icon"><ReceiptText size={22} /></div></div><div className="stock-tabs"><button className={!showAllYear ? 'active' : ''} onClick={() => setShowAllYear(false)}>{monthName.charAt(0).toUpperCase() + monthName.slice(1)}</button><button className={showAllYear ? 'active' : ''} onClick={() => setShowAllYear(true)}>Todo el año</button></div><section className="summary-card"><div className="section-heading compact"><div><p className="eyebrow">CONSOLIDADO POR CONCEPTO</p><h3>Resumen de gastos</h3></div></div>{Object.entries(grouped).length ? Object.entries(grouped).map(([description, amount]) => <div className="summary-line" key={description}><span>{description}</span><strong>{money(amount)}</strong></div>) : <EmptyState text="Aún no hay gastos registrados en este período." />}</section><section className="section-heading compact"><div><p className="eyebrow">MOVIMIENTOS</p><h3>Detalle día a día</h3></div></section><section className="expense-list">{filtered.map((e) => <div className="expense-row" key={e.id}><div className="expense-dot"><ReceiptText size={17} /></div><div className="expense-info"><strong>{e.description}</strong><span>{dateLabel(e.expense_date)} · Gasto de oficina</span></div><strong className="expense-amount">{money(e.amount)}</strong>{isAdmin && <button className="row-action danger" onClick={() => onDelete(e.id)}><Trash2 size={17} /></button>}</div>)}</section></>;
 }
 
-function VehiclePhoto({ path, large = false }: { path?: string | null; large?: boolean }) {
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    let active = true; setUrl('');
-    if (!path) return;
-    const refresh = () => { void supabase.storage.from('carwin-vehicle-photos').createSignedUrl(path, 900).then(({data,error}) => { if (active) setUrl(error ? '' : data?.signedUrl || ''); }); };
-    refresh(); const timer = window.setInterval(refresh, 720000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [path]);
-  return <div className={`vehicle-avatar ${large ? 'large' : ''}`} style={url ? {width:large?112:90,flexBasis:large?112:90,height:large?76:62,overflow:'hidden',padding:0} : undefined}>{url ? <img src={url} alt="Fotografía del vehículo" onError={()=>setUrl('')} style={{width:'100%',height:'100%',objectFit:'cover'}}/> : <CarFront size={23}/>}</div>;
-}
-
 function VehicleRow({ isAdmin, vehicle, margin, expenseTotal, onSell, onManageExpenses }: { isAdmin: boolean; vehicle: Vehicle; margin: number; expenseTotal: number; onSell: () => void; onManageExpenses: () => void }) {
   const days = daysBetween(vehicle.entered_at);
-return <div className={`vehicle-row ${margin < 0 ? 'negative-row' : ''}`}><VehiclePhoto path={vehicle.photo_path}/><div className="vehicle-main"><strong>{vehicle.model}</strong><div><span>{typeLabel(vehicle.vehicle_type)}</span><i /> <span>{days} días en stock</span></div></div><div className="vehicle-cost"><span>Gastos acumulados</span><strong>{money(expenseTotal)}</strong></div><div className="vehicle-margin"><span>Margen potencial</span><strong className={margin < 0 ? 'negative' : ''}>{money(margin)}</strong></div><button className="row-action" onClick={onManageExpenses} title="Gastos del vehículo"><Wallet size={17} /></button>{isAdmin && <button className="sell-button" onClick={onSell}>Vender</button>}</div>;
+return <div className={`vehicle-row ${margin < 0 ? 'negative-row' : ''}`}><VehiclePhoto thumb={vehicle.thumb_path} path={vehicle.photo_path}/><div className="vehicle-main"><strong><Identity name={vehicle.model}/></strong><div><span>{typeLabel(vehicle.vehicle_type)}</span><i /> <span>{days} días en stock</span></div></div><div className="vehicle-cost"><span>Gastos acumulados</span><strong>{money(expenseTotal)}</strong></div><div className="vehicle-margin"><span>Margen potencial</span><strong className={margin < 0 ? 'negative' : ''}>{money(margin)}</strong></div><button className="row-action" onClick={onManageExpenses} title="Gastos del vehículo"><Wallet size={17} /></button>{isAdmin && <button className="sell-button" onClick={onSell}>Vender</button>}</div>;
 }
 
 function InventoryCard({ isAdmin, vehicle, sale, expenseTotal, margin, onEdit, onDelete, onSell, onEditSale, onRestoreSale, onManageExpenses, onContract }: { isAdmin: boolean; vehicle: Vehicle; sale?: Sale; expenseTotal: number; margin: number; onEdit: () => void; onDelete: () => void; onSell: () => void; onEditSale: (sale: Sale) => void; onRestoreSale: (sale: Sale) => void; onManageExpenses: () => void; onContract: () => void }) {
   const days = daysBetween(vehicle.entered_at); const aging = days > 90 ? 'red' : days > 60 ? 'yellow' : 'green'; const documentCount = expiringDocuments(vehicle); const hasAlert = documentCount > 0 || aging === 'red' || margin < 0;
-  return <article className={`inventory-card ${hasAlert ? 'has-risk' : ''}`}><div className="card-top"><VehiclePhoto path={vehicle.photo_path} large/><div className="card-title"><strong>{vehicle.model}</strong><span>{vehicle.plate || 'PATENTE PENDIENTE'} · {vehicle.color}</span></div><button className="more-button"><MoreHorizontal size={20} /></button></div><div className="tag-row"><span className={`type-tag ${vehicle.vehicle_type}`}>{vehicle.vehicle_type === 'virtual_consignment' ? 'Virtual' : vehicle.vehicle_type === 'own' ? 'Propio' : 'Físico'}</span>{vehicle.status === 'sold' && <span className="sold-tag"><Check size={12} /> Vendido</span>}<span className={`aging-tag ${aging}`}><i /> {days} días</span>{documentCount > 0 && <span className="doc-tag"><AlertTriangle size={13} /> {documentCount} alerta{documentCount > 1 ? 's' : ''}</span>}</div><div className="price-grid"><div><small>Precio compra</small><strong>{money(vehicle.purchase_price)}</strong></div><div><small>Precio venta</small><strong>{money(vehicle.sale_price)}</strong></div><div><small>{vehicle.status === 'active' ? 'Margen potencial' : 'Margen real'}</small><strong className={margin < 0 ? 'negative' : 'positive'}>{money(margin)}</strong></div></div><div className="expense-balance"><span><Wallet size={14} /> Gastos acumulados</span><strong>{money(expenseTotal)}</strong></div><div className="card-footer"><span><Clock3 size={15} /> Ingreso {dateLabel(vehicle.entered_at)}</span><div><button className="row-action" onClick={onManageExpenses} title="Gastos"><Wallet size={16} /></button>{isAdmin && <><button className="row-action" onClick={onEdit}><Pencil size={16} /></button><button className="row-action" onClick={onDelete}><Trash2 size={16} /></button></>}{isAdmin && vehicle.status === 'active' && <button className="mini-sell"onClick={onSell}>Vender</button>}{isAdmin && vehicle.status === 'active' && vehicle.vehicle_type !== 'own' && <button className="contract-button" onClick={onContract} title="Generar contrato de consignación"><FileSignature size={15} /> Contrato</button>}{isAdmin && vehicle.status === 'sold' && sale && <><button className="mini-sell edit-sale-button" onClick={() => onEditSale(sale)}>Editar venta</button><button className="restore-button" onClick={() => onRestoreSale(sale)}>Volver a activos</button></>}</div></div></article>;
+  return <article className={`inventory-card ${hasAlert ? 'has-risk' : ''}`}><div className="card-top"><VehiclePhoto thumb={vehicle.thumb_path} path={vehicle.photo_path} large/><div className="card-title"><strong><Identity name={vehicle.model}/></strong><span>{vehicle.plate || 'PATENTE PENDIENTE'} · {vehicle.color}</span></div><details className="ops05" onBlur={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget as Node))e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape')e.currentTarget.open=false}}>
+<summary className="more-button" aria-label="Más acciones"><MoreHorizontal size={20}/></summary>
+<div><button onClick={e=>{e.currentTarget.closest('details')!.open=false;onManageExpenses()}}>Ver gastos</button>
+{isAdmin&&<button onClick={e=>{e.currentTarget.closest('details')!.open=false;onEdit()}}>Editar ficha</button>}
+{isAdmin&&['active','reserved'].includes(vehicle.status)&&<button className="remove05" onClick={e=>{e.currentTarget.closest('details')!.open=false;onDelete()}}><Trash2 size={15}/> Eliminar del stock</button>}</div></details></div><div className="tag-row"><span className={`type-tag ${vehicle.vehicle_type}`}>{vehicle.vehicle_type === 'virtual_consignment' ? 'Virtual' : vehicle.vehicle_type === 'own' ? 'Propio' : 'Físico'}</span>{vehicle.status === 'sold' && <span className="sold-tag"><Check size={12} /> Vendido</span>}<span className={`aging-tag ${aging}`}><i /> {days} días</span>{documentCount > 0 && <span className="doc-tag"><AlertTriangle size={13} /> {documentCount} alerta{documentCount > 1 ? 's' : ''}</span>}</div>{vehicle.status==='reserved'&&<small className="status05">Reservado</small>}{vehicle.status==='removed'&&<small className="status05">Retirado</small>}{!!vehicle.movements?.length&&<details className="history05"><summary>Historial de stock · {vehicle.movements.length}</summary>{vehicle.movements.map((m,i)=><p key={i}>{new Date(m.at).toLocaleString('es-CL',{timeZone:'America/Santiago'})} · {({active:'Disponible',reserved:'Reservado',removed:'Retirado',sold:'Vendido'})[m.status]}</p>)}</details>}<Specs value={vehicle.selection}/><div className="price-grid"><div><small>Precio compra</small><strong>{money(vehicle.purchase_price)}</strong></div><div><small>Precio venta</small><strong>{money(vehicle.sale_price)}</strong></div><div><small>{vehicle.status !== 'sold' ? 'Margen potencial' : 'Margen real'}</small><strong className={margin < 0 ? 'negative' : 'positive'}>{money(margin)}</strong></div></div><div className="expense-balance"><span><Wallet size={14} /> Gastos acumulados</span><strong>{money(expenseTotal)}</strong></div><div className="card-footer"><span><Clock3 size={15} /> Ingreso {dateLabel(vehicle.entered_at)}</span><div><button className="row-action" onClick={onManageExpenses} title="Gastos"><Wallet size={16} /></button>{isAdmin && <><button aria-label="Editar vehículo" className="row-action" onClick={onEdit}><Pencil size={16} /></button>{vehicle.status!=='sold'&&<button className="mini-sell reserve05" onClick={async()=>{let status=vehicle.status==='active'?'reserved':'active';if(!navigator.onLine){alert('Sin conexión. Revisa la ficha antes de operar.');return}
+const result=await supabase.from('carwin_vehicles').update({status,rev:vehicle.rev}).eq('id',vehicle.id).eq('rev',vehicle.rev).select('id').single();
+if(result.error||!result.data)alert('No se confirmó el cambio. Comprueba la ficha antes de reintentar.');
+window.dispatchEvent(new Event('stock-confirm'));}}>{vehicle.status==='active'?'Reservar':vehicle.status==='reserved'?'Cancelar reserva':'Reactivar'}</button>}</>}{isAdmin && ['active','reserved'].includes(vehicle.status) && <button className="mini-sell sell05" onClick={onSell}>Vender</button>}{isAdmin && ['active','reserved'].includes(vehicle.status) && vehicle.vehicle_type !== 'own' && <button className="contract-button" onClick={onContract} title="Generar contrato de consignación"><FileSignature size={15} /> Contrato</button>}{isAdmin && vehicle.status === 'sold' && sale && <><button className="mini-sell edit-sale-button" onClick={() => onEditSale(sale)}>Editar venta</button><button className="restore-button" onClick={() => onRestoreSale(sale)}>Anular venta</button></>}</div></div></article>;
 }
 
 function CommercialView({finance,isAdmin,vehicles,sales,expenses,payments,dailyStayCost,onEdit,onExpenses}:{finance:boolean;isAdmin:boolean;vehicles:Vehicle[];sales:Sale[];expenses:VehicleExpense[];payments:SalePayment[];dailyStayCost:number;onEdit:(v:Vehicle,s:Sale)=>void;onExpenses:(v:Vehicle)=>void}){
@@ -591,11 +623,11 @@ function CommercialView({finance,isAdmin,vehicles,sales,expenses,payments,dailyS
   const periods=Array.from(new Set(valid.map(s=>s.sold_at.slice(0,7)))).sort().reverse();
   const rows=valid.map(s=>{const v=vehicles.find(v=>v.id===s.vehicle_id); const ps=payments.filter(p=>p.sale_id===s.id);const due=s.real_sale_price+(s.transfer_mode==='separate'?Number(s.transfer_cost??0):0);const received=ps.filter(p=>p.verified).reduce((a,p)=>a+p.amount,0);return {s,v,ps,due,received,pending:Math.max(0,due-received),utility:v?calculateSaleUtility(v,s,expenses,dailyStayCost):null};}).filter(r=>(period==='all'||r.s.sold_at.startsWith(period))&&`${r.v?.model??''} ${r.v?.plate??''} ${r.s.folio??''}`.toLowerCase().includes(query.toLowerCase())&&(!pendingOnly||r.pending>0)).sort((a,b)=>b.s.sold_at.localeCompare(a.s.sold_at));
   const total=(f:(r:typeof rows[number])=>number)=>rows.reduce((a,r)=>a+f(r),0);
-  return <><section className="page-heading"><div><p className="eyebrow">{finance?'CONTROL FINANCIERO':'GESTIÓN COMERCIAL'}</p><h2>{finance?'Finanzas':'Ventas'} <span>{finance?'y balance':'realizadas'}</span></h2><p className="muted">{finance?'Cobranza por fecha de venta; no corresponde al saldo de caja.':'Historial de operaciones completadas.'}</p></div></section><div className="commercial-filters"><select value={period} onChange={e=>setPeriod(e.target.value)} aria-label="Período de venta"><option value="all">Todos los períodos</option>{periods.map(p=><option key={p} value={p}>{p}</option>)}</select><button className="contract-button" onClick={()=>setPendingOnly(!pendingOnly)}>{pendingOnly?'Mostrar todas':'Solo con saldo pendiente'}</button></div><div className="search-box"><Search size={19}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar modelo, patente o folio..."/></div><div className="commercial-grid">{[['Operaciones',String(rows.length)],['Total a cobrar',money(total(r=>r.due))],['Pagos verificados',money(total(r=>r.received))],['Saldo pendiente',money(total(r=>r.pending))],['Utilidad según cálculo actual',rows.some(r=>r.utility===null)?'No disponible':money(total(r=>r.utility??0))]].map(([label,value])=><div key={label}><small>{label}</small><strong>{value}</strong></div>)}</div>{rows.length===0&&<EmptyState text="No hay operaciones para esta selección."/>}{rows.map(r=><article className="summary-card commercial-sale" key={r.s.id}><div className="card-top"><VehiclePhoto path={r.v?.photo_path} large/><div><strong>{r.v?.model??'Vehículo no encontrado'}</strong><p className="muted">{r.v?.plate} · {r.s.sold_at}</p></div></div><div className="commercial-grid">{[['Precio venta',money(r.s.real_sale_price)],['Gastos registrados',money(expenses.filter(e=>e.vehicle_id===r.s.vehicle_id).reduce((a,e)=>a+e.amount,0))],['Valor acordado',money(r.s.agreed_price)],['Liquidación registrada',money(r.s.final_transfer_amount)],['Utilidad',r.utility===null?'No disponible':money(r.utility)],['Pagos verificados',money(r.received)],['Saldo pendiente',money(r.pending)]].map(([label,value])=><div key={label}><small>{label}</small><strong>{value}</strong></div>)}</div><p className={r.pending>0?'negative':'positive'}>{r.pending>0?'Cobranza pendiente':'Sin saldo pendiente'} · {r.ps.filter(p=>!p.verified).length} pagos sin verificar</p>{r.v&&<div className="commercial-actions"><button className="contract-button" onClick={()=>setNote({v:r.v!,s:r.s})}><FileText size={16}/> Nota de venta</button><button className="contract-button" onClick={()=>onExpenses(r.v!)}>Gastos</button>{isAdmin&&<button className="mini-sell" onClick={()=>onEdit(r.v!,r.s)}>Editar venta / pagos</button>}</div>}</article>)}{note&&<SaleNoteModal vehicle={note.v} sale={note.s} payments={payments.filter(p=>p.sale_id===note.s.id)} buyerData={note.s} onClose={()=>setNote(null)}/>}</>;
+  return <><section className="page-heading"><div><p className="eyebrow">{finance?'CONTROL FINANCIERO':'GESTIÓN COMERCIAL'}</p><h2>{finance?'Finanzas':'Ventas'} <span>{finance?'y balance':'realizadas'}</span></h2><p className="muted">{finance?'Cobranza por fecha de venta; no corresponde al saldo de caja.':'Historial de operaciones completadas.'}</p></div></section><div className="commercial-filters"><select value={period} onChange={e=>setPeriod(e.target.value)} aria-label="Período de venta"><option value="all">Todos los períodos</option>{periods.map(p=><option key={p} value={p}>{p}</option>)}</select><button className="contract-button" onClick={()=>setPendingOnly(!pendingOnly)}>{pendingOnly?'Mostrar todas':'Solo con saldo pendiente'}</button></div><div className="search-box"><Search size={19}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar modelo, patente o folio..."/></div><div className="commercial-grid">{[['Operaciones',String(rows.length)],['Total a cobrar',money(total(r=>r.due))],['Pagos verificados',money(total(r=>r.received))],['Saldo pendiente',money(total(r=>r.pending))],['Utilidad según cálculo actual',rows.some(r=>r.utility===null)?'No disponible':money(total(r=>r.utility??0))]].map(([label,value])=><div key={label}><small>{label}</small><strong>{value}</strong></div>)}</div>{rows.length===0&&<EmptyState text="No hay operaciones para esta selección."/>}{rows.map(r=><article className="summary-card commercial-sale" key={r.s.id}><div className="card-top"><VehiclePhoto thumb={r.v?.thumb_path} path={r.v?.photo_path} large/><div><strong><Identity name={r.v?.model??'Vehículo no encontrado'}/></strong><p className="muted">{r.v?.plate} · {r.s.sold_at}</p></div></div><div className="commercial-grid">{[['Precio venta',money(r.s.real_sale_price)],['Gastos registrados',money(expenses.filter(e=>e.vehicle_id===r.s.vehicle_id).reduce((a,e)=>a+e.amount,0))],['Valor acordado',money(r.s.agreed_price)],['Liquidación registrada',money(r.s.final_transfer_amount)],['Utilidad',r.utility===null?'No disponible':money(r.utility)],['Pagos verificados',money(r.received)],['Saldo pendiente',money(r.pending)]].map(([label,value])=><div key={label}><small>{label}</small><strong>{value}</strong></div>)}</div><p className={r.pending>0?'negative':'positive'}>{r.pending>0?'Cobranza pendiente':'Sin saldo pendiente'} · {r.ps.filter(p=>!p.verified).length} pagos sin verificar</p>{r.v&&<div className="commercial-actions"><button className="contract-button" onClick={()=>setNote({v:r.v!,s:r.s})}><FileText size={16}/> Nota de venta</button><button className="contract-button" onClick={()=>onExpenses(r.v!)}>Gastos</button>{isAdmin&&<button className="mini-sell" onClick={()=>onEdit(r.v!,r.s)}>Editar venta / pagos</button>}</div>}</article>)}{note&&<SaleNoteModal vehicle={note.v} sale={note.s} payments={payments.filter(p=>p.sale_id===note.s.id)} buyerData={note.s} onClose={()=>setNote(null)}/>}</>;
 }
 
 function BreakEven({gross,costs,count}:{gross:number;costs:number;count:number}){const gap=Math.max(0,costs-gross);const avg=count?gross/count:0;const coverage=costs>0?gross/costs*100:0;return <section className="exec-panel cw-management"><h3>Punto de equilibrio mensual</h3><div className="summary-line"><span>Gastos de oficina registrados</span><strong style={{color:'#ffd45e'}}>{money(costs)}</strong></div><div className="summary-line"><span>Utilidad comercial</span><strong style={{color:'#53efb2'}}>{money(gross)}</strong></div><div className="cw-track" role="progressbar" aria-label="Cobertura de gastos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.max(0,Math.min(100,coverage))}><div style={{width:`${Math.max(0,Math.min(100,coverage))}%`}}/></div><p>{costs>0?`${(Math.round(coverage*10)/10).toLocaleString('es-CL')}% de cobertura`:'Sin gastos registrados'}</p><div className="summary-line"><span>Utilidad adicional necesaria</span><strong style={{color:'#ffd45e'}}>{money(gap)}</strong></div><p>{gap===0?'Gastos registrados cubiertos':avg>0?`Estimación: ${Math.ceil(gap/avg)} ${Math.ceil(gap/avg)===1?'venta adicional':'ventas adicionales'} al margen promedio del mes`:'Sin promedio positivo para estimar ventas'}</p><small>Calculado sobre gastos registrados, no sobre presupuesto futuro.</small></section>}
-function StockAge({vehicles}:{vehicles:Vehicle[]}){const [open,setOpen]=useState<number|null>(null);const bands=[{label:'0 a 30 días',min:0,max:30,color:'#53efb2'},{label:'31 a 60 días',min:31,max:60,color:'#65bfff'},{label:'61 a 90 días',min:61,max:90,color:'#ffd45e'},{label:'Más de 90 días',min:91,max:Infinity,color:'#ff8795'}];return <section className="summary-card cw-management"><h3>Antigüedad del stock activo</h3>{bands.map((b,i)=>{const rows=vehicles.filter(v=>{const d=daysBetween(v.entered_at);return d>=b.min&&d<=b.max});return <div key={b.label}><button aria-expanded={open===i} style={{color:b.color,background:['#104b38','#133c65','#60410c','#672333'][i]}} onClick={()=>setOpen(open===i?null:i)}>{b.label} · {rows.length} autos {open===i?'−':'+'}</button>{open===i&&rows.map(v=><div className="summary-line" key={v.id}><span>{v.model} · {v.plate}</span><strong>{daysBetween(v.entered_at)} días</strong></div>)}</div>})}</section>}
+function StockAge({vehicles}:{vehicles:Vehicle[]}){const [open,setOpen]=useState<number|null>(null);const bands=[{label:'0 a 30 días',min:0,max:30,color:'#53efb2'},{label:'31 a 60 días',min:31,max:60,color:'#65bfff'},{label:'61 a 90 días',min:61,max:90,color:'#ffd45e'},{label:'Más de 90 días',min:91,max:Infinity,color:'#ff8795'}];return <section className="summary-card cw-management"><h3>Antigüedad del stock activo</h3>{bands.map((b,i)=>{const rows=vehicles.filter(v=>{const d=daysBetween(v.entered_at);return d>=b.min&&d<=b.max});return <div key={b.label}><button aria-expanded={open===i} style={{color:b.color,background:['#104b38','#133c65','#60410c','#672333'][i]}} onClick={()=>setOpen(open===i?null:i)}>{b.label} · {rows.length} autos {open===i?'−':'+'}</button>{open===i&&rows.map(v=><div className="summary-line" key={v.id}><span><Identity name={v.model}/> · {v.plate}</span><strong>{daysBetween(v.entered_at)} días</strong></div>)}</div>})}</section>}
 
 function Reports({ vehicles, sales, vehicleExpenses, salePayments, officeExpenses, monthPrefix, dailyStayCost }: { vehicles: Vehicle[]; sales: Sale[]; vehicleExpenses: VehicleExpense[]; salePayments: SalePayment[]; officeExpenses: OfficeExpense[]; monthPrefix: string; dailyStayCost:number }) {
  const [query,setQuery]=useState(''); const [expenseQuery,setExpenseQuery]=useState(''); const [period,setPeriod]=useState('month'); const [kind,setKind]=useState('all'); const [from,setFrom]=useState(monthPrefix+'-01'); const [to,setTo]=useState(todayChile()); const [anchor,setAnchor]=useState(monthPrefix);
@@ -611,7 +643,7 @@ function Reports({ vehicles, sales, vehicleExpenses, salePayments, officeExpense
  <section className="summary-card"><h3>Inventario y rotación · stock actual</h3>{cards([['Capital de compra propio',money(active.filter(v=>v.vehicle_type==='own').reduce((a,v)=>a+v.purchase_price,0))],['Margen potencial',money(active.reduce((a,v)=>a+calculateVehicleMargin(v,vehicleExpenses,dailyStayCost),0))],['Días promedio en stock',String(active.length?Math.round(active.reduce((a,v)=>a+daysBetween(v.entered_at),0)/active.length):0)]])}{(['own','physical_consignment','virtual_consignment'] as VehicleType[]).map(t=>{const list=active.filter(v=>v.vehicle_type===t);const sold=selected.filter(s=>vehicles.find(v=>v.id===s.vehicle_id)?.vehicle_type===t);return <div className="summary-line" key={t}><span>{typeLabel(t)} · {list.length} activos · {sold.length} vendidos</span><strong>{money(sold.reduce((a,s)=>a+utility(s),0))} utilidad</strong></div>})}</section>
  <StockAge vehicles={active}/><section className="summary-card cw-management"><h3>Ranking de rentabilidad · ventas del período</h3>{[...selected].sort((a,b)=>utility(b)-utility(a)).map((sale,i)=>{const v=vehicles.find(v=>v.id===sale.vehicle_id);const u=utility(sale);const days=v?daysBetweenDates(v.entered_at,sale.sold_at):0;return <div className="summary-line" key={sale.id}><span><b>{i+1}. {v?.model||'Vehículo'}</b><br/><small>{v?.plate} · {days>0?`${days} días hasta venta`:'Sin fecha válida'} · {sale.real_sale_price>0?(100*u/sale.real_sale_price).toFixed(1)+'% margen sobre venta':'Sin margen calculable'}</small></span><strong style={{color:u>=0?'#53efb2':'#ff8795'}}>{money(u)}<br/><small>{days>0?money(Math.round(u/days))+' / día':''}</small></strong></div>})}{!selected.length&&<p>Sin ventas en el período.</p>}</section>
  <section className="summary-card"><h3>Control de pagos · ventas del período</h3>{cards([['Pagos verificados',money(sum(salePayments.filter(p=>p.verified&&selected.some(s=>s.id===p.sale_id))))],['Saldo pendiente',money(selected.reduce((a,s)=>a+Math.max(0,s.real_sale_price+(s.transfer_mode==='separate'?Number(s.transfer_cost??0):0)-sum(salePayments.filter(p=>p.verified&&p.sale_id===s.id))),0))]])}</section>
- <section className="summary-card"><h3>Análisis detallado de gastos</h3><div className="search-box"><Search size={18}/><input value={expenseQuery} onChange={e=>setExpenseQuery(e.target.value)} placeholder="Buscar bencina, lavado, patente..."/></div><div className="commercial-filters"><select value={kind} onChange={e=>setKind(e.target.value)}><option value="all">Todos los gastos</option><option value="cars">Todos los vehículos</option><option value="active">Vehículos activos</option><option value="sold">Vehículos vendidos</option><option value="office">Oficina</option></select></div>{cards([['Total mes en curso',money(sum(rows.filter(r=>r.date.startsWith(current))))],['Total período seleccionado',money(sum(filtered))],['Acumulado año en curso',money(sum(rows.filter(r=>r.date.startsWith(current.slice(0,4))&&r.date.slice(0,7)<=current)))],['Vehículos',money(sum(filtered.filter(r=>r.kind==='cars')))],['Oficina',money(sum(filtered.filter(r=>r.kind==='office')))]])}<h3>Distribución de gastos · período seleccionado</h3>{cards([['Gastos stock activo',money(sum(filtered.filter(r=>r.kind==='cars'&&r.vehicleStatus==='active')))],['Gastos vehículos vendidos',money(sum(filtered.filter(r=>r.kind==='cars'&&r.vehicleStatus==='sold')))],['Gastos oficina',money(sum(filtered.filter(r=>r.kind==='office')))]])}{filtered.some(r=>r.kind==='cars'&&!['active','sold'].includes(r.vehicleStatus))&&<p>Otros vehículos: {money(sum(filtered.filter(r=>r.kind==='cars'&&!['active','sold'].includes(r.vehicleStatus))))}</p>}<h3>Costos históricos registrados · sin filtro de fecha</h3>{cards([['Stock activo acumulado',money(sum(rows.filter(r=>r.kind==='cars'&&r.vehicleStatus==='active')))],['Vendidos acumulado',money(sum(rows.filter(r=>r.kind==='cars'&&r.vehicleStatus==='sold')))]])}<p className="muted">Los totales respetan la búsqueda y el tipo seleccionado. La fecha registrada puede no coincidir con el desembolso histórico. Los gastos de vehículos ya se consideran en su utilidad; no se descuentan nuevamente del resultado operativo.</p><div className="commercial-actions"><button className="secondary-button" onClick={download}>Exportar gastos CSV (Excel)</button></div><p className="muted">{filtered.length} movimientos · gastos registrados, no estimaciones de estadía.</p>{filtered.map(r=><div className="report-search-row" key={r.id}><small>{dateLabel(r.date)}</small><span>{r.origin}</span><span>{r.description}</span><strong>{money(r.amount)}</strong></div>)}</section><section className="summary-card"><div className="section-heading compact"><div><p className="eyebrow">BUSCADOR DE VEHÍCULOS</p><h3>Patente o modelo</h3></div><Search size={21} /></div><div className="search-box"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar por patente o modelo..." /></div>{visible.map((vehicle) => { const expenses = vehicleExpenses.filter((expense) => expense.vehicle_id === vehicle.id); const sale = sales.find((item) => item.vehicle_id === vehicle.id && item.status !== 'cancelled'); const payments = salePayments.filter((payment) => payment.sale_id === sale?.id); return <div className="report-result" key={vehicle.id}><div><strong>{vehicle.model}</strong><span>{vehicle.plate || 'Sin patente'} · {typeLabel(vehicle.vehicle_type)} · {vehicle.status === 'sold' ? 'Vendido' : `${daysBetween(vehicle.entered_at)} días en stock`}</span></div><div><small>Gastos</small><b>{money(expenses.reduce((sum, item) => sum + item.amount, 0))}</b></div><div><small>{vehicle.status==='sold'&&sale?'Venta real':'Precio publicado'}</small><b>{money(vehicle.status==='sold'&&sale?sale.real_sale_price:vehicle.sale_price)}</b></div><div><small>Pagos recibidos</small><b>{money(payments.filter((payment) => payment.verified).reduce((sum, payment) => sum + payment.amount, 0))}</b></div></div>; })}</section></div>;
+ <section className="summary-card"><h3>Análisis detallado de gastos</h3><div className="search-box"><Search size={18}/><input value={expenseQuery} onChange={e=>setExpenseQuery(e.target.value)} placeholder="Buscar bencina, lavado, patente..."/></div><div className="commercial-filters"><select value={kind} onChange={e=>setKind(e.target.value)}><option value="all">Todos los gastos</option><option value="cars">Todos los vehículos</option><option value="active">Vehículos activos</option><option value="sold">Vehículos vendidos</option><option value="office">Oficina</option></select></div>{cards([['Total mes en curso',money(sum(rows.filter(r=>r.date.startsWith(current))))],['Total período seleccionado',money(sum(filtered))],['Acumulado año en curso',money(sum(rows.filter(r=>r.date.startsWith(current.slice(0,4))&&r.date.slice(0,7)<=current)))],['Vehículos',money(sum(filtered.filter(r=>r.kind==='cars')))],['Oficina',money(sum(filtered.filter(r=>r.kind==='office')))]])}<h3>Distribución de gastos · período seleccionado</h3>{cards([['Gastos stock activo',money(sum(filtered.filter(r=>r.kind==='cars'&&r.vehicleStatus==='active')))],['Gastos vehículos vendidos',money(sum(filtered.filter(r=>r.kind==='cars'&&r.vehicleStatus==='sold')))],['Gastos oficina',money(sum(filtered.filter(r=>r.kind==='office')))]])}{filtered.some(r=>r.kind==='cars'&&!['active','sold'].includes(r.vehicleStatus))&&<p>Otros vehículos: {money(sum(filtered.filter(r=>r.kind==='cars'&&!['active','sold'].includes(r.vehicleStatus))))}</p>}<h3>Costos históricos registrados · sin filtro de fecha</h3>{cards([['Stock activo acumulado',money(sum(rows.filter(r=>r.kind==='cars'&&r.vehicleStatus==='active')))],['Vendidos acumulado',money(sum(rows.filter(r=>r.kind==='cars'&&r.vehicleStatus==='sold')))]])}<p className="muted">Los totales respetan la búsqueda y el tipo seleccionado. La fecha registrada puede no coincidir con el desembolso histórico. Los gastos de vehículos ya se consideran en su utilidad; no se descuentan nuevamente del resultado operativo.</p><div className="commercial-actions"><button className="secondary-button" onClick={download}>Exportar gastos CSV (Excel)</button></div><p className="muted">{filtered.length} movimientos · gastos registrados, no estimaciones de estadía.</p>{filtered.map(r=><div className="report-search-row" key={r.id}><small>{dateLabel(r.date)}</small><span>{r.origin}</span><span>{r.description}</span><strong>{money(r.amount)}</strong></div>)}</section><section className="summary-card"><div className="section-heading compact"><div><p className="eyebrow">BUSCADOR DE VEHÍCULOS</p><h3>Patente o modelo</h3></div><Search size={21} /></div><div className="search-box"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar por patente o modelo..." /></div>{visible.map((vehicle) => { const expenses = vehicleExpenses.filter((expense) => expense.vehicle_id === vehicle.id); const sale = sales.find((item) => item.vehicle_id === vehicle.id && item.status !== 'cancelled'); const payments = salePayments.filter((payment) => payment.sale_id === sale?.id); return <div className="report-result" key={vehicle.id}><div><strong><Identity name={vehicle.model}/></strong><span>{vehicle.plate || 'Sin patente'} · {typeLabel(vehicle.vehicle_type)} · {vehicle.status === 'sold' ? 'Vendido' : `${daysBetween(vehicle.entered_at)} días en stock`}</span></div><div><small>Gastos</small><b>{money(expenses.reduce((sum, item) => sum + item.amount, 0))}</b></div><div><small>{vehicle.status==='sold'&&sale?'Venta real':'Precio publicado'}</small><b>{money(vehicle.status==='sold'&&sale?sale.real_sale_price:vehicle.sale_price)}</b></div><div><small>Pagos recibidos</small><b>{money(payments.filter((payment) => payment.verified).reduce((sum, payment) => sum + payment.amount, 0))}</b></div></div>; })}</section></div>;
 }
 
 function KpiCard({ label, value, detail, icon, tone, trend }: { label: string; value: string; detail: string; icon: ReactNode; tone: string; trend?: string }) { return <div className={`kpi-card ${tone}`}><div className="kpi-head"><span>{label}</span><div className="kpi-icon">{icon}</div></div><strong>{value}</strong><div className="kpi-foot"><span>{detail}</span>{trend && <em><ArrowUpRight size={15} />{trend}</em>}</div></div>; }
@@ -625,23 +657,23 @@ function InfoModal({ onClose }: { onClose: () => void }) {
   return <Modal title="Información CARWIN" onClose={onClose}><div className="bank-card"><div className="bank-brand"><img src="/assets/images/Logo_Oficial.jpeg" alt="CARWIN" className="bank-logo" /><div><strong>CARWIN SpA</strong><span>Datos institucionales</span></div></div><div className="bank-details">{bankText.split('\n').map((line) => <p key={line}>{line}</p>)}</div></div><button className="copy-button" onClick={() => void copy(bankText, 'bank')}>{copied === 'bank' ? <Check size={19} /> : <Copy size={19} />}{copied === 'bank' ? 'Datos copiados' : 'Copiar datos bancarios'}</button><div className="address-card"><div className="address-title"><MapPin size={20} /><strong>Cómo llegar</strong></div><div className="address-details">{ADDRESS_TEXT.split('\n').map((line) => <p key={line}>{line}</p>)}</div><button className="copy-button address-copy" onClick={() => void copy(ADDRESS_TEXT, 'address')}>{copied === 'address' ? <Check size={19} /> : <Copy size={19} />}{copied === 'address' ? 'Dirección copiada' : 'Copiar dirección'}</button></div></Modal>;
 }
 
-function VehicleForm({ vehicle, onClose, onSave }: { vehicle: Vehicle | null; onClose: () => void; onSave: (data: Omit<Vehicle, 'id' | 'status'>, id?: string, photo?: File | null, removePhoto?: boolean) => Promise<void> }) {
+function VehicleForm({ rows, vehicle, onClose, onSave }: { rows:Vehicle[]; vehicle: Vehicle | null; onClose: () => void; onSave: (data: Omit<Vehicle, 'id' | 'status'>, id?: string, photo?: File | null, removePhoto?: boolean) => Promise<void> }) {
   const [form, setForm] = useState<Omit<Vehicle, 'id' | 'status'>>(vehicle ? { ...vehicle, permit_expiry: vehicle.permit_expiry ?? '', soap_expiry: vehicle.soap_expiry ?? '', inspection_expiry: vehicle.inspection_expiry ?? '' } : initialVehicle);
   const [saving, setSaving] = useState(false); const [formError, setFormError] = useState('');
   const [photo,setPhoto] = useState<File|null>(null); const [removePhoto,setRemovePhoto] = useState(false);
   const update = <K extends keyof typeof form>(key: K, value: typeof form[K]) => setForm((current) => ({ ...current, [key]: value }));
-  const submit = async (event: FormEvent) => { event.preventDefault(); setSaving(true); setFormError(''); try { await onSave(form, vehicle?.id, photo, removePhoto); } catch (error) { setFormError(error instanceof Error ? error.message : 'No se pudo guardar. Revisa los campos y permisos.'); } finally { setSaving(false); } };
+  const submit = async (event: FormEvent) => { event.preventDefault(); setSaving(true); setFormError(''); try { await onSave({...form,permit_expiry:form.permit_expiry||null,soap_expiry:form.soap_expiry||null,inspection_expiry:form.inspection_expiry||null}, vehicle?.id, photo, removePhoto); } catch (error) { setFormError(error instanceof Error ? error.message : 'No se pudo guardar. Revisa los campos y permisos.'); } finally { setSaving(false); } };
   return <Modal title={vehicle ? 'Editar vehículo' : 'Ingresar vehículo'} onClose={onClose} wide><form className="form-grid" onSubmit={submit}>
     <div className="form-section-title">Fotografía principal</div>
     <div style={{gridColumn:'1 / -1',display:'grid',gap:10}}>
       {!removePhoto && !photo && <VehiclePhoto path={vehicle?.photo_path} large/>}
       <Field label="Cargar o cambiar fotografía"><input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const file=e.target.files?.[0]; if(!file)return; if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>5*1024*1024){setFormError('Usa JPG, PNG o WebP de hasta 5 MB');e.target.value='';return;}setPhoto(file);setRemovePhoto(false);setFormError('');}}/></Field>
-      {photo && <span>{photo.name} · lista para guardar</span>}
+      {photo&&<Preview photo={photo}/>}{photo && <span>{photo.name} · lista para guardar</span>}
       {(photo || (vehicle?.photo_path && !removePhoto)) && <button type="button" className="secondary-button" onClick={()=>{setPhoto(null);setRemovePhoto(true);}}>Eliminar fotografía al guardar</button>}
       {removePhoto && <span>Se quitará la fotografía al guardar.</span>}
     </div>
     <div className="form-section-title">Ficha principal</div>
-    <Field label="Modelo"><input value={form.model} onChange={(e) => update('model', e.target.value)} placeholder="Ej. BMW X3 xDrive" /></Field>
+    <BrandFields rows={rows} value={form.model} selection={form.selection} change={(model,selection)=>setForm(prev=>({...prev,model,selection}))}/>
     <Field label="Patente"><input value={form.plate} onChange={(e) => update('plate', e.target.value)} placeholder="AB CD 12" /></Field>
     <Field label="Kilómetros"><input min="0" type="number" value={form.kilometers || ''} onChange={(e) => update('kilometers', Number(e.target.value))} /></Field>
     <Field label="Dueños"><input min="0" type="number" value={form.owners_count} onChange={(e) => update('owners_count', Number(e.target.value))} /></Field>
@@ -686,7 +718,7 @@ function VehicleExpenseModal({ isAdmin, vehicle, sale, onSaveStay, expenses, dai
   const startEdit = (expense: VehicleExpense) => { setEditingId(expense.id); setEditingDescription(expense.description); setEditingAmount(expense.amount.toString()); setEditingAllocation(expense.allocation); };
   const saveEdit = async () => { if (!editingId || !editingDescription) return; await onUpdate(editingId, editingDescription, Number(editingAmount) || 0, editingAllocation); setEditingId(null); };
   return <Modal title="Gastos del vehículo" onClose={onClose} wide>
-    <div className="sale-header"><div className="vehicle-avatar large"><CarFront size={24} /></div><div><strong>{vehicle.model}</strong><span>Gestión de gastos de preparación y extras</span></div></div>
+    <div className="sale-header"><div className="vehicle-avatar large"><CarFront size={24} /></div><div><strong><Identity name={vehicle.model}/></strong><span>Gestión de gastos de preparación y extras</span></div></div>
     <div className="expense-grand-total"><div><span>Total de gastos{parkingCost > 0 ? ' (incluye estacionamiento)' : ''}</span><strong>{money(totalWithParking)}</strong></div><div className="expense-total-icon"><Wallet size={22} /></div></div>
     {grouped.length > 0 && <><div className="sale-section-title"><span>Gastos consolidados</span><small>Items repetidos se suman automáticamente</small></div><div className="grouped-list">{grouped.map((g) => <div className="grouped-row" key={g.key}><div className="grouped-info"><strong>{g.description}</strong><span>{g.count} registro{g.count > 1 ? 's' : ''}</span></div><strong className="grouped-amount">{money(g.total)}</strong></div>)}</div></>}
     <div className="sale-section-title"><span>Detalle de movimientos</span></div>
@@ -715,8 +747,8 @@ const defaultSoldAt = sale?.sold_at ?? todayChile();
   const lines = useMemo(() => [...expenses.filter((e) => !e.is_daily_stay).map((e) =>({ id: e.id, description: e.description, amount: e.amount, expense_type: e.expense_type, allocation: e.allocation })), ...(parking > 0 ? [{ id: 'parking', description: `Estadía · ${stayDays} días × ${money(dailyStayCost)}`, amount: parking, expense_type: 'parking' as const, allocation: 'carwin' as const }] : [])], [expenses, parking, dailyStayCost, stayDays]);
   const initialSelected = sale ? [...sale.charged_expense_ids, ...(sale.parking_charged ? ['parking'] : [])] : lines.map((l) => l.id);
   const [selected, setSelected] = useState<string[]>(initialSelected);
-  const [realPrice, setRealPrice] = useState((sale?.real_sale_price ?? vehicle.sale_price).toString());
-  const [agreedPrice, setAgreedPrice] = useState((sale?.agreed_price ?? vehicle.agreed_price).toString());
+  const [realPrice, setRealPrice] = useState(String(sale?.real_sale_price ?? vehicle.sale_price ?? ''));
+  const [agreedPrice, setAgreedPrice] = useState(String(sale?.agreed_price ?? vehicle.agreed_price ?? ''));
   const [newExpense, setNewExpense] = useState(''); const [newAmount, setNewAmount] = useState('');
   const [newExpenseType, setNewExpenseType] = useState<ExpenseType>('extra');
   const [paymentDate, setPaymentDate] = useState(todayChile()); const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('bank_transfer'); const [paymentAmount, setPaymentAmount] = useState(''); const [paymentBank, setPaymentBank] = useState(''); const [paymentReference, setPaymentReference] = useState(''); const [paymentVerified, setPaymentVerified] = useState(false);
@@ -822,12 +854,12 @@ const pendingBalance = Math.max(0, totalToCollect - totalReceived);
     <div className="add-extra"><select value={newExpenseType} onChange={(e) => setNewExpenseType(e.target.value as ExpenseType)}><option value="extra">Extra</option><option value="wash">Lavado y pulido</option></select><input value={newExpense} onChange={(e) => setNewExpense(e.target.value)} placeholder="Otro gasto" /><input type="number" value={newAmount} onChange={(e) => setNewAmount(e.target.value)} placeholder="$ Monto" /><button onClick={() => void addExtra()}><Plus size={17} /></button></div>
     <div className="liquidation-export" ref={liquidationRef}>
       <div className="liquidation-header"><img src="/assets/images/Logo_Oficial.jpeg" alt="CARWIN" className="liquidation-logo" /><div><h3>CARWIN</h3><span>Automotora · Liquidación</span></div></div>
-      <div className="liquidation-vehicle"><strong>{vehicle.model}</strong><span>{vehicle.plate || 'Patente pendiente'} · {dateLabel(vehicle.entered_at)}</span></div>
+      <div className="liquidation-vehicle"><strong><Identity name={vehicle.model}/></strong><span>{vehicle.plate || 'Patente pendiente'} · {dateLabel(vehicle.entered_at)}</span></div>
       <div className="sale-prices"><div><span>Precio venta real</span><strong>{money(Number(realPrice))}</strong></div><div><span>Saldo acordado cliente</span><strong>{money(Number(agreedPrice))}</strong></div></div>
       <div className="charge-summary"><div className="sale-section-title"><span>Gastos cobrados al cliente</span></div>{lines.filter((l) => selected.includes(l.id)).length > 0 ? lines.filter((l) => selected.includes(l.id)).map((l) => <div className="charge-summary-row" key={l.id}><span>{l.description}</span><strong>{money(l.amount)}</strong></div>) : <p className="charge-summary-empty">Sin gastos cobrados</p>}</div>
       <div className="transfer-total"><span>Monto final a transferir</span><strong>{money(finalAmount)}</strong><small>Saldo acordado menos gastos cobrados al cliente</small></div><div className={`sale-decision ${saleIsViable ? 'viable' : 'not-viable'}`}><div><span>Utilidad neta CARWIN</span><small>Venta real menos compra y gastos asumidos por CARWIN</small></div><strong>{money(projectedUtility)}</strong><b>{saleIsViable ? 'APTO PARA VENDER' : 'NO APTO A ESTE PRECIO'}</b></div>
     </div>
-    <div className="payment-panel"><div className="sale-section-title"><span><CreditCard size={16} /> Pagos recibidos</span><small>{sale ? `${payments.filter((payment) => payment.verified).length} verificados` : 'Guarda la venta para registrar pagos'}</small></div>{sale ? <><div className="payment-summary"><div><span>Total verificado</span><strong>{money(totalReceived)}</strong></div><div><span>Saldo pendiente</span><strong>{money(pendingBalance)}</strong>{totalReceived > totalToCollect && <small>Excedente: {money(totalReceived - totalToCollect)}</small>}</div><div><span>Pagado</span><strong>{totalToCollect > 0 ? `${Math.min(100, Math.round((totalReceived / totalToCollect) * 100))}%` : '0%'}</strong></div></div><div className="payment-progress"><div className="payment-progress-fill" style={{ width: `${totalToCollect > 0 ? Math.min(100, Math.round((totalReceived / totalToCollect) * 100)) : 0}%` }} /></div><div className="payment-list">{payments.map((payment) => <div className="payment-row" key={payment.id}><div><strong>{money(payment.amount)}</strong><span>{paymentMethodLabel(payment.method)} · {dateLabel(payment.payment_date)}{payment.operation_reference ? ` · ${payment.operation_reference}` : ''}</span></div><b className={payment.verified ? 'verified-payment' : 'pending-payment'}>{payment.verified ? 'Verificado' : 'Pendiente'}</b><button className="row-action danger" onClick={() => void onDeletePayment(payment.id)}><Trash2 size={15} /></button></div>)}</div></> : <p className="form-hint"><FileText size={15} /> Guarda la venta para registrar sus pagos.</p>}</div>
+    <div className="payment-panel"><div className="sale-section-title"><span><CreditCard size={16} /> Pagos recibidos</span><small>{sale ? `${payments.filter((payment) => payment.verified).length} verificados` : 'Guarda la venta para registrar pagos'}</small></div>{sale ? <><div className="payment-summary"><div><span>Total verificado</span><strong>{money(totalReceived)}</strong></div><div><span>Saldo pendiente</span><strong>{money(pendingBalance)}</strong>{totalReceived > totalToCollect && <small>Excedente: {money(totalReceived - totalToCollect)}</small>}</div><div><span>Pagado</span><strong>{totalToCollect > 0 ? `${Math.min(100, Math.round((totalReceived / totalToCollect) * 100))}%` : '0%'}</strong></div></div><div className="payment-progress"><div className="payment-progress-fill" style={{ width: `${totalToCollect > 0 ? Math.min(100, Math.round((totalReceived / totalToCollect) * 100)) : 0}%` }} /></div><div className="payment-list">{payments.map((payment) => <div className="payment-row" key={payment.id}><div><strong>{money(payment.amount)}</strong><span>{paymentMethodLabel(payment.method)} · {dateLabel(payment.payment_date)}{payment.operation_reference ? ` · ${payment.operation_reference}` : ''}</span></div><b className={payment.verified ? 'verified-payment' : 'pending-payment'}>{payment.verified ? 'Verificado' : 'Pendiente'}</b><button className="row-action danger" onClick={() => void onDeletePayment(payment.id)} title="Registrar regularización realizada" style={{width:"auto",padding:"4px 8px"}}>Regularizar</button></div>)}</div></> : <p className="form-hint"><FileText size={15} /> Guarda la venta para registrar sus pagos.</p>}</div>
     {sale && <div className="payment-form"><input type="date" value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} /><select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)}><option value="cash">Efectivo</option><option value="bank_draft">Vale vista</option><option value="bank_transfer">Transferencia</option><option value="card">Tarjeta</option><option value="trade_in">Vehículo en parte de pago</option></select><input type="number" value={paymentAmount} onChange={(event) => setPaymentAmount(event.target.value)} placeholder="Monto" /><input value={paymentBank} onChange={(event) => setPaymentBank(event.target.value)} placeholder="Banco" /><input value={paymentReference} onChange={(event) => setPaymentReference(event.target.value)} placeholder="N° operación" /><label className="check-field"><input type="checkbox" checked={paymentVerified} onChange={(event) => setPaymentVerified(event.target.checked)} /> Verificado</label><button className="secondary-button" disabled={paymentBusy} onClick={() => void addPayment()}><Plus size={16} /> {paymentBusy ? 'Guardando...' : 'Agregar pago'}</button></div>}
     {paymentError && <p className="form-error">{paymentError}</p>}
     {exportError && <p className="form-error">{exportError}</p>}
