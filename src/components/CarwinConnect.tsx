@@ -49,7 +49,7 @@ type FilterKey = 'all' | 'ok' | 'price' | 'only_control' | 'sold_published' | 'o
 type SortKey = 'marca' | 'modelo' | 'anio' | 'controlPrice' | 'webPrice' | 'diff' | 'match';
 
 type Props = {
-  vehicles: { id: string; plate: string; model: string; sale_price: number; status: 'active' | 'sold' | 'removed' }[];
+  vehicles: { id: string; plate: string; model: string; sale_price: number; status: 'active' | 'reserved' | 'sold' | 'removed' }[];
   sales: { vehicle_id: string; real_sale_price: number; status: 'completed' | 'cancelled' }[];
   onRefresh: () => Promise<void>;
 };
@@ -63,6 +63,7 @@ const matchLabel = (r: MatchRow) => {
   if (!r.plate) return 'Sin patente';
   if (r.duplicated) return 'Patente duplicada';
   if (r.match === 'invalid') return 'Precio no válido';
+  if (r.controlStatus === 'reserved') return 'Reservado · revisar publicación';
   if (r.controlStatus === 'sold') return 'Vendido publicado';
   if (r.controlStatus === 'removed') return 'Retirado publicado';
   if (r.match === 'ok') return 'Coincide';
