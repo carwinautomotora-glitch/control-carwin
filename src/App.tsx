@@ -2,6 +2,7 @@ import {VehiclePhoto,miniatura,Preview} from './Foto'
 import {BrandFields,Identity,Specs} from './StockPro'
 import CentroOperaciones from './components/CentroOperaciones';
 import Denyse from './components/Denyse';
+import Portales from './components/Portales';
 import CarwinConnect from './components/CarwinConnect';
 import CrmPro from './components/CrmPro';
 import DocumentosPro from './components/DocumentosPro';
@@ -67,7 +68,7 @@ type MaintenanceType = 'brand' | 'private' | 'none';
 type ExpenseType = 'wash' | 'extra';
 type ExpenseAllocation = 'carwin' | 'customer' | 'shared';
 type PaymentMethod = 'cash' | 'bank_draft' | 'bank_transfer' | 'card' | 'trade_in';
-type View = 'dashboard' | 'inventory' | 'expenses' | 'calculators' | 'simulador' | 'reports' | 'sales' | 'finance' | 'connect' | 'crm' | 'documentos' | 'denyse';
+type View = 'dashboard' | 'inventory' | 'expenses' | 'calculators' | 'simulador' | 'reports' | 'sales' | 'finance' | 'connect' | 'crm' | 'documentos' | 'denyse' | 'portales';
 
 interface Vehicle { thumb_path?:string|null; movements?:{at:string;status:string}[]; rev?:number; selection?:any;
   photo_path?: string | null;
@@ -406,6 +407,7 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
       </header>
 
       <main className="main-content">
+        {view === 'portales' && <Portales />}
         {view === 'denyse' && (
   <Denyse
     vehicles={vehicles}
@@ -417,7 +419,7 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
 )}
         {offline && <div className="error-banner" role="status">Sin sincronizar · Revisa la conexión antes de operar.</div>}
         {error && <div className="error-banner"><AlertTriangle size={18} />{error}<button onClick={() => setError('')}><X size={17} /></button></div>}
-{view === 'dashboard' && <><Dashboard onNavigate={(section: string) => { if (section === 'dashboard') { window.open('https://carwin.cl/admin', '_blank', 'noopener,noreferrer'); return; }   if (['dashboard', 'inventory', 'expenses', 'calculators', 'simulador', 'reports', 'sales', 'finance', 'connect', 'crm','documentos','denyse'].includes(section)) {     navigate(section as View);   } }} isAdmin={isAdmin} activeVehicles={activeVehicles} selectedMonth={selectedMonth} setSelectedMonth={setSelectedMonth} monthUtility={monthUtility} monthSalesTotal={monthSalesTotal} officeTotal={officeTotal} potentialProfit={potentialProfit} documentationAlerts={documentationAlerts} physicalAging={physicalAging} onSeeInventory={() => setView('inventory')} onSell={setSellingVehicle} onManageExpenses={setExpenseVehicle} vehicleExpenses={vehicleExpenses} vehicles={vehicles} sales={sales} officeExpenses={officeExpenses} salePayments={salePayments} dailyStayCost={settings.daily_stay_cost} /></>}
+{view === 'dashboard' && <><Dashboard onNavigate={(section: string) => { if (section === 'dashboard') { window.open('https://carwin.cl/admin', '_blank', 'noopener,noreferrer'); return; }   if (['dashboard', 'inventory', 'expenses', 'calculators', 'simulador', 'reports', 'sales', 'finance', 'connect', 'crm','documentos','denyse','portales'].includes(section)) {     navigate(section as View);   } }} isAdmin={isAdmin} activeVehicles={activeVehicles} selectedMonth={selectedMonth} setSelectedMonth={setSelectedMonth} monthUtility={monthUtility} monthSalesTotal={monthSalesTotal} officeTotal={officeTotal} potentialProfit={potentialProfit} documentationAlerts={documentationAlerts} physicalAging={physicalAging} onSeeInventory={() => setView('inventory')} onSell={setSellingVehicle} onManageExpenses={setExpenseVehicle} vehicleExpenses={vehicleExpenses} vehicles={vehicles} sales={sales} officeExpenses={officeExpenses} salePayments={salePayments} dailyStayCost={settings.daily_stay_cost} /></>}
         {view === 'sales' && <CommercialView key={view} finance={false} isAdmin={isAdmin} vehicles={vehicles} sales={sales} expenses={vehicleExpenses} payments={salePayments} dailyStayCost={settings.daily_stay_cost} onEdit={(v,s)=>{if(isAdmin){setEditingSale(s);setSellingVehicle(v);}}} onExpenses={setExpenseVehicle}/>}
         {view==='sales' && <details className="summary-card" style={{overflowWrap:'anywhere'}}><summary>Historial de anulaciones y regularizaciones</summary>
  {sales.filter(s=>s.status==='cancelled'||allPayments.some(p=>p.sale_id===s.id&&p.regularized_at)).map(s=><article key={s.id}><strong>{s.folio} · {vehicles.find(v=>v.id===s.vehicle_id)?.plate}</strong>
