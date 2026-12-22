@@ -67,7 +67,7 @@ type MaintenanceType = 'brand' | 'private' | 'none';
 type ExpenseType = 'wash' | 'extra';
 type ExpenseAllocation = 'carwin' | 'customer' | 'shared';
 type PaymentMethod = 'cash' | 'bank_draft' | 'bank_transfer' | 'card' | 'trade_in';
-type View = 'dashboard' | 'inventory' | 'expenses' | 'calculators' | 'simulador' | 'reports' | 'sales' | 'finance' | 'connect' | 'crm' | 'documentos';
+type View = 'dashboard' | 'inventory' | 'expenses' | 'calculators' | 'simulador' | 'reports' | 'sales' | 'finance' | 'connect' | 'crm' | 'documentos' | 'denyse';
 
 interface Vehicle { thumb_path?:string|null; movements?:{at:string;status:string}[]; rev?:number; selection?:any;
   photo_path?: string | null;
@@ -406,6 +406,15 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
       </header>
 
       <main className="main-content">
+        {view === 'denyse' && (
+  <Denyse
+    vehicles={vehicles}
+    sales={sales}
+    payments={salePayments}
+    dailyStayCost={settings.daily_stay_cost}
+    onNavigate={navigate}
+  />
+)}
         {offline && <div className="error-banner" role="status">Sin sincronizar · Revisa la conexión antes de operar.</div>}
         {error && <div className="error-banner"><AlertTriangle size={18} />{error}<button onClick={() => setError('')}><X size={17} /></button></div>}
 {view === 'dashboard' && <><Dashboard onNavigate={(section: string) => { if (section === 'dashboard') { window.open('https://carwin.cl/admin', '_blank', 'noopener,noreferrer'); return; }   if (['dashboard', 'inventory', 'expenses', 'calculators', 'simulador', 'reports', 'sales', 'finance', 'connect', 'crm','documentos','denyse'].includes(section)) {     navigate(section as View);   } }} isAdmin={isAdmin} activeVehicles={activeVehicles} selectedMonth={selectedMonth} setSelectedMonth={setSelectedMonth} monthUtility={monthUtility} monthSalesTotal={monthSalesTotal} officeTotal={officeTotal} potentialProfit={potentialProfit} documentationAlerts={documentationAlerts} physicalAging={physicalAging} onSeeInventory={() => setView('inventory')} onSell={setSellingVehicle} onManageExpenses={setExpenseVehicle} vehicleExpenses={vehicleExpenses} vehicles={vehicles} sales={sales} officeExpenses={officeExpenses} salePayments={salePayments} dailyStayCost={settings.daily_stay_cost} /></>}
