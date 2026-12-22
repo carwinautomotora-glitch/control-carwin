@@ -410,10 +410,10 @@ function App({ isAdmin = false }: { isAdmin?: boolean }) {
         {view === 'portales' && <Portales />}
         {view === 'denyse' && (
   <Denyse
-    vehicles={vehicles}
-    sales={sales}
-    payments={salePayments}
-    dailyStayCost={settings.daily_stay_cost}
+    vehicles={loading || offline ? undefined : vehicles}
+    sales={loading || offline ? undefined : sales}
+    payments={loading || offline ? undefined : salePayments}
+    dailyStayCost={loading || offline ? undefined : settings.daily_stay_cost}
     onNavigate={navigate}
   />
 )}
