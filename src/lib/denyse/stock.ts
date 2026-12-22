@@ -4,7 +4,7 @@ export interface DenyseVehicle {
   plate: string;
   entered_at: string;
   vehicle_type: 'own' | 'physical_consignment' | 'virtual_consignment';
-  status: 'active' | 'sold' | 'removed';
+  status: 'active' | 'sold' | 'removed' | 'reserved';
 }
 
 export function analyzeStock(
