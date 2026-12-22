@@ -33,7 +33,7 @@ const portals = [
     name: 'CARWIN WEB',
     icon: Globe,
     color: '#22C55E',
-    status: 'Sitio operativo',
+    status: 'Acceso directo habilitado',
     description: 'Administración de stock, fotografías, precios y banners.',
     links: [
       { label: 'Dashboard administrador', url: 'https://carwin.cl/admin' },
@@ -203,12 +203,12 @@ export default function Portales() {
             color: '#438DFF'
           },
           {
-            label: 'Sitio propio operativo',
-            value: 1,
+            label: 'Sitios propios en el directorio',
+            value: portals.filter(portal => portal.name === 'CARWIN WEB').length,
             color: '#22C55E'
           },
           {
-            label: 'Integraciones externas verificadas',
+            label: 'Integraciones externas habilitadas aquí',
             value: 0,
             color: '#D6AD54'
           }
