@@ -1,6 +1,7 @@
 import {VehiclePhoto,miniatura,Preview} from './Foto'
 import {BrandFields,Identity,Specs} from './StockPro'
 import CentroOperaciones from './components/CentroOperaciones';
+import Denyse from './components/Denyse';
 import CarwinConnect from './components/CarwinConnect';
 import CrmPro from './components/CrmPro';
 import DocumentosPro from './components/DocumentosPro';
